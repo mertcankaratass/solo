@@ -56,17 +56,19 @@ describeNative("native text editors", () => {
 
   it("supports multiline textarea editing and submission", () => {
     function Textarea() {
+      let editor!: TextareaController
       const [text, setText] = createSignal("")
       const [submits, setSubmits] = createSignal(0)
       return (
         <View style={{ width: 400, height: 160 }}>
           <textarea
+            ref={(c: TextareaController) => (editor = c)}
             value={text()}
             placeholder="Write a message..."
             minRows={1}
             maxRows={4}
             style={{ width: 300 }}
-            onChange={(event: EventPayload) => setText(event.value ?? "")}
+            onChange={() => setText(editor.getText())}
             onSubmit={() => {
               setSubmits((count) => count + 1)
             }}
@@ -92,13 +94,15 @@ describeNative("native text editors", () => {
 
   it("deletes to the start of the line with cmd-backspace", () => {
     function Textarea() {
+      let editor!: TextareaController
       const [text, setText] = createSignal("keep\nhello world")
       return (
         <View style={{ width: 400, height: 160 }}>
           <textarea
+            ref={(c: TextareaController) => (editor = c)}
             value={text()}
             style={{ width: 300 }}
-            onChange={(event: EventPayload) => setText(event.value ?? "")}
+            onChange={() => setText(editor.getText())}
           />
           <Text>{`Value: ${JSON.stringify(text())}`}</Text>
         </View>
@@ -114,13 +118,15 @@ describeNative("native text editors", () => {
 
   it("deletes to the end of the line with cmd-delete", () => {
     function Textarea() {
+      let editor!: TextareaController
       const [text, setText] = createSignal("keep\nhello world")
       return (
         <View style={{ width: 400, height: 160 }}>
           <textarea
+            ref={(c: TextareaController) => (editor = c)}
             value={text()}
             style={{ width: 300 }}
-            onChange={(event: EventPayload) => setText(event.value ?? "")}
+            onChange={() => setText(editor.getText())}
           />
           <Text>{`Value: ${JSON.stringify(text())}`}</Text>
         </View>
@@ -234,7 +240,8 @@ describeNative("native text editors", () => {
       for (const edit of event.edits ?? []) {
         text = text.slice(0, edit.start) + edit.text + text.slice(edit.end)
       }
-      expect(text).toBe(event.value)
+      // A textarea reports edits, not its whole text.
+      expect(event.value).toBeUndefined()
       expect(event.revision!).toBeGreaterThan(revision)
       revision = event.revision!
     }
@@ -319,7 +326,6 @@ describeNative("native text editors", () => {
       expect(result).toEqual({ applied: true, revision: controller.revision() })
       expect(controller.getText()).toBe("SELECT 2")
       expect(changes.at(-1)!.origin).toBe("api")
-      expect(changes.at(-1)!.value).toBe("SELECT 2")
       testRoot.renderer.nativeSimulateKeystrokes(id, "cmd-z")
       expect(controller.getText()).toBe("select 1")
     })
@@ -408,6 +414,24 @@ describeNative("native text editors", () => {
       expect(selections.at(-1)!.selections).toEqual([{ anchor: end - 1, head: end - 1 }])
       expect(caret.y).toBeGreaterThanOrEqual(top!)
       expect(caret.y + caret.height).toBeLessThanOrEqual(top! + height! + 1)
+    })
+
+    it("types where a click lands after scrolling a long document to the end", () => {
+      const count = 50_000
+      const lines = Array.from({ length: count }, (_, i) => `line ${i}`).join("\n")
+      const { controller, id } = mountEditor(lines, 4)
+      const [x, top, , height] = testRoot.getElementBounds(id)!
+
+      testRoot.renderer.nativeSimulateScrollWheel(x! + 10, top! + 10, 0, -count * 40, id)
+      const painted = testRoot.getPaintedText().join("\n")
+      expect(painted).toContain(`line ${count - 1}`)
+      expect(painted).not.toContain("line 0\n")
+
+      // The start of the bottom row is the start of the last line.
+      testRoot.renderer.nativeSimulateClick(x! + 1, top! + height! - 4)
+      testRoot.renderer.simulateKeystrokes("X")
+      expect(controller.getText().endsWith(`\nXline ${count - 1}`)).toBe(true)
+      expect(controller.getText().length).toBe(lines.length + 1)
     })
   })
 
@@ -612,6 +636,8 @@ describeNative("native text editors", () => {
       let controller!: TextareaController
       const [text, setText] = createSignal(initial)
       const changes: EventPayload[] = []
+      // The text the app holds, rebuilt from each change's edits.
+      let current = initial
       testRoot.render(() => (
         <textarea
           ref={(c: TextareaController) => (controller = c)}
@@ -619,12 +645,18 @@ describeNative("native text editors", () => {
           style={{ width: 300, height: 80 }}
           onChange={(event: EventPayload) => {
             changes.push(event)
-            setText(event.value ?? "")
+            // A "value" change is the app's own text coming back.
+            if (event.origin === "value") return
+            for (const edit of event.edits ?? []) {
+              current = current.slice(0, edit.start) + edit.text + current.slice(edit.end)
+            }
+            setText(current)
           }}
         />
       ))
       const id = testRoot.findByType("textarea")[0]!.id
-      return { controller: () => controller, setText, changes, id }
+      const set = (value: string) => setText((current = value))
+      return { controller: () => controller, setText: set, changes, id }
     }
 
     it("keeps the caret where it was", () => {
@@ -638,7 +670,6 @@ describeNative("native text editors", () => {
       expect(controller().getSelections()).toEqual([{ anchor: 9, head: 8 }])
       expect(changes.at(-1)).toMatchObject({
         origin: "value",
-        value: "-- select 1",
         edits: [{ start: 0, end: 0, text: "-- " }],
       })
     })
@@ -663,6 +694,33 @@ describeNative("native text editors", () => {
       expect(controller().getText()).toBe("abc")
       expect(controller().revision()).toBe(revision + 3)
       expect(changes.map((event) => event.origin)).toEqual(["user", "user", "user"])
+    })
+
+    it("ignores a value that lags behind the changes it reported", () => {
+      const [text, setText] = createSignal("")
+      let controller!: TextareaController
+      testRoot.render(() => (
+        <textarea
+          ref={(c: TextareaController) => (controller = c)}
+          value={text()}
+          style={{ width: 300, height: 80 }}
+          onChange={() => {}}
+        />
+      ))
+      const id = testRoot.findByType("textarea")[0]!.id
+      testRoot.renderer.nativeSimulateKeystrokes(id, "a b c")
+      const revision = controller.revision()
+
+      // The text after the second keystroke: an echo, not a new value.
+      setText("ab")
+      testRoot.getPaintedText()
+      expect(controller.getText()).toBe("abc")
+      expect(controller.revision()).toBe(revision)
+
+      // A text it never reported is the app's own.
+      setText("xyz")
+      testRoot.getPaintedText()
+      expect(controller.getText()).toBe("xyz")
     })
 
     it("applies a value set just before applyEdits first", () => {

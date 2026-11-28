@@ -37,9 +37,10 @@ export interface SoloIntrinsicProps {
   onBlur?: (event: EventPayload) => void
   onScroll?: (event: EventPayload) => void
   /**
-   * `<input>`/`<textarea>`: the text changed. `value` is the new text,
-   * `revision` its revision, `edits` the edits that made it (apply them in
-   * order) and `origin` what caused them.
+   * `<input>`/`<textarea>`: the text changed. `revision` is its revision,
+   * `edits` the edits that made it (apply them in order) and `origin` what
+   * caused them. `value`, the new text, is set for `<input>` only; read a
+   * textarea's text with its controller's `getText()`.
    */
   onChange?: (event: EventPayload) => void
   /**

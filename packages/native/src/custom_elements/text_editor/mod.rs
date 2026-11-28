@@ -1,7 +1,11 @@
 //! Editing model shared by `<input>` and `<textarea>`: text storage,
 //! revisions and undo. Nothing here depends on GPUI.
 
+mod fenwick;
+pub mod highlights;
 pub mod revision;
+pub mod rows;
+pub mod segments;
 pub mod storage;
 pub mod undo;
 

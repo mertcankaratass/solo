@@ -16,10 +16,11 @@ function QueryEditor() {
       ref={(controller) => (editor = controller)}
       value={query()}
       minRows={6}
-      onChange={(event) => {
-        setQuery(event.value!)
+      onChange={() => {
+        const text = editor.getText()
+        setQuery(text)
         // highlightSql: the app's own highlighter. See "Highlighting".
-        editor.setHighlights(event.revision!, highlightSql(event.value!))
+        editor.setHighlights(editor.revision(), highlightSql(text))
       }}
       onSelectionChange={(event) => showCaret(event.selections![0])}
       style={{ flexGrow: 1, minHeight: 0 }}
@@ -36,9 +37,9 @@ Every offset is in UTF-16 code units, the unit JavaScript strings index by.
 
 | Field | Meaning |
 |---|---|
-| `value` | The whole new text. |
+| `value` | `<input>` only: the whole new text. A `<textarea>` leaves it out, because copying a large document on every keystroke would make typing slower as the document grows. Read it with `getText()`, or keep it by applying `edits`. |
 | `revision` | The text's revision after the change. |
-| `edits` | `{ start, end, text }` replacements that turn the previous text into `value`. Apply them **in order**: each one's offsets are on the text the previous one left. |
+| `edits` | `{ start, end, text }` replacements that turn the previous text into the new one. Apply them **in order**: each one's offsets are on the text the previous one left. |
 | `origin` | What caused the change: `"user"` (typing, paste, cut, IME), `"undo"`, `"redo"`, `"api"` (`applyEdits`) or `"value"` (a new `value` prop). |
 
 `onSelectionChange` fires when the caret or selection moves, at most once per
@@ -123,9 +124,26 @@ the part that differs, so the caret, the selection, the scroll position and
 the undo history stay where they were, moved past the replaced text. The
 change is reported with origin `"value"`, and undo does not revert it.
 
-Writing back the `value` a `change` event carried is recognised as an echo
-and changes nothing, so the usual controlled pattern
-(`onChange={(event) => setValue(event.value!)}`) adds no revisions.
+Writing back a text the editor reported is recognised as an echo and
+changes nothing, even when it arrives after later changes, so a controlled
+editor adds no revisions. For an `<input>`, write back `event.value`. For a
+`<textarea>`, write back `getText()`, or a text the app keeps by applying each
+change's `edits`; skip changes with origin `"value"`, which are the app's own
+`value` coming back:
+
+```tsx
+let text = initial
+<textarea
+  value={value()}
+  onChange={(event) => {
+    if (event.origin === "value") return
+    for (const edit of event.edits!) {
+      text = text.slice(0, edit.start) + edit.text + text.slice(edit.end)
+    }
+    setValue(text)
+  }}
+/>
+```
 
 ## Highlighting
 
@@ -154,6 +172,10 @@ editor.setHighlights(revision, [
   joins it, text typed at its edges stays plain, and deleted text takes its
   part of the highlight with it. So typing does not flash colours off while
   the app computes the next highlights.
+- Edits and calls with `range` cost about the same however many highlights
+  the document has. A call without `range` sends every highlight, which takes
+  about a second for 800,000 of them; on a large document, send the lines in
+  view first and the rest in ranged calls.
 
 Malformed highlights (an unknown token, overlaps, one outside `range` or past
 the end of the text) throw.
@@ -163,7 +185,7 @@ the end of the text) throw.
 - One selection. The API takes and returns arrays so that multiple
   selections can land without a breaking change; for now only the last
   (primary) selection is kept.
-- The text is one string and every line is laid out. Very large documents
-  are not yet efficient.
-- `change` events still carry the whole `value`, which costs a copy of the
-  text per keystroke on large documents.
+- A `<textarea>` line longer than 8 KB is laid out in segments of about
+  2 KB, and each segment starts a new row, so such a line wraps at segment
+  ends as well as at the editor's width. An `<input>` lays out its whole
+  line.

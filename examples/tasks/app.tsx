@@ -592,12 +592,13 @@ export function TasksApp() {
         ref={(editor: TextareaController) => (queryEditor = editor)}
         value={query()}
         maxRows={3}
-        onChange={(e) => {
-          // Highlight the event's own text: the signal reads the old value
-          // until Solid flushes.
-          const text = String(e.value ?? "")
+        onChange={() => {
+          // A textarea's change carries edits, not its text: read the text
+          // and its revision together from the editor.
+          if (!queryEditor) return
+          const text = queryEditor.getText()
           setQuery(text)
-          queryEditor?.setHighlights(e.revision ?? 0, sqlHighlights(text))
+          queryEditor.setHighlights(queryEditor.revision(), sqlHighlights(text))
         }}
         onSelectionChange={(e) => {
           const selection = e.selections?.[0]

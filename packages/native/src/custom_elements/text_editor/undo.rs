@@ -256,12 +256,12 @@ mod tests {
         type_edit(&mut storage, &mut history, Edit::new(2..2, "c"), EditKind::Insert, later);
         assert_eq!(history.undo_len(), 2);
         assert_eq!(undo(&mut storage, &mut history), caret(2));
-        assert_eq!(storage.as_str(), "ab");
+        assert_eq!(storage.to_string(), "ab");
         assert_eq!(undo(&mut storage, &mut history), caret(0));
-        assert_eq!(storage.as_str(), "");
+        assert_eq!(storage.to_string(), "");
         assert_eq!(redo(&mut storage, &mut history), caret(2));
         assert_eq!(redo(&mut storage, &mut history), caret(3));
-        assert_eq!(storage.as_str(), "abc");
+        assert_eq!(storage.to_string(), "abc");
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
         type_edit(&mut storage, &mut history, Edit::new(0..1, "ñ"), EditKind::Compose, late);
         assert_eq!(history.undo_len(), 1);
         undo(&mut storage, &mut history);
-        assert_eq!(storage.as_str(), "");
+        assert_eq!(storage.to_string(), "");
     }
 
     #[test]
@@ -299,7 +299,7 @@ mod tests {
         type_edit(&mut storage, &mut history, Edit::new(0..0, "ab"), EditKind::Insert, start);
         let later = start + GROUP_PAUSE;
         type_edit(&mut storage, &mut history, Edit::new(1..2, "c"), EditKind::Other, later);
-        assert_eq!(storage.as_str(), "ac");
+        assert_eq!(storage.to_string(), "ac");
 
         // An external edit in front of everything.
         let external = Edit::new(0..0, "> ");
@@ -307,9 +307,9 @@ mod tests {
         history.rebase(external.change());
 
         undo(&mut storage, &mut history);
-        assert_eq!(storage.as_str(), "> ab");
+        assert_eq!(storage.to_string(), "> ab");
         assert_eq!(undo(&mut storage, &mut history), caret(2));
-        assert_eq!(storage.as_str(), "> ");
+        assert_eq!(storage.to_string(), "> ");
     }
 
     #[test]
@@ -325,11 +325,11 @@ mod tests {
         let external = Edit::new(0..3, "1");
         storage.apply(&external);
         history.rebase(external.change());
-        assert_eq!(storage.as_str(), "1 two");
+        assert_eq!(storage.to_string(), "1 two");
         assert_eq!(history.undo_len(), 1);
 
         undo(&mut storage, &mut history);
-        assert_eq!(storage.as_str(), "1");
+        assert_eq!(storage.to_string(), "1");
         assert!(history.pop_undo().is_none());
     }
 
@@ -346,14 +346,14 @@ mod tests {
             let start = Instant::now();
             let mut storage = TextStorage::new("abcdefghij".into());
             let mut history = UndoHistory::default();
-            let mut snapshots = vec![storage.as_str().to_string()];
+            let mut snapshots = vec![storage.to_string().to_string()];
             for step in 0..4 {
                 let a = next(storage.len() + 1);
                 let b = (a + next(3)).min(storage.len());
                 let edit = Edit::new(a..b, ["x", "yy", ""][next(3)]);
                 let now = start + GROUP_PAUSE * (step + 1);
                 type_edit(&mut storage, &mut history, edit, EditKind::Other, now);
-                snapshots.push(storage.as_str().to_string());
+                snapshots.push(storage.to_string().to_string());
             }
             // An external insertion; replaying undo must reach each snapshot
             // with the same insertion, for as long as the history survives.
@@ -365,8 +365,8 @@ mod tests {
             for level in 0..depth {
                 undo(&mut storage, &mut history);
                 let expected = &snapshots[snapshots.len() - 2 - level];
-                assert_eq!(storage.as_str().replacen('Z', "", 1), *expected);
-                assert_eq!(storage.as_str().matches('Z').count(), 1);
+                assert_eq!(storage.to_string().replacen('Z', "", 1), *expected);
+                assert_eq!(storage.to_string().matches('Z').count(), 1);
                 levels_checked += 1;
             }
         }
