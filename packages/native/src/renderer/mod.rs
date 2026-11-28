@@ -3099,7 +3099,27 @@ impl SoloRenderer {
             resize_appkit_window(window, width, height)
         });
 
-        #[cfg(ui_thread)]
+        #[cfg(all(target_os = "windows", ui_thread))]
+        {
+            let size = validated_window_size(width, height)?;
+            let frame = self.query_window(
+                WindowTarget::from_arg(window_id)?,
+                Some("resizing the window"),
+                move |_view, window, _cx| {
+                    let frame = win32_frame_for_content(window, size);
+                    if frame.is_none() {
+                        window.resize(size);
+                    }
+                    frame
+                },
+            )?;
+            if let Some(frame) = frame {
+                resize_win32_window(frame)?;
+            }
+            return Ok(());
+        }
+
+        #[cfg(all(not(target_os = "windows"), ui_thread))]
         {
             let size = validated_window_size(width, height)?;
             return self.query_window(
@@ -4536,6 +4556,95 @@ pub(crate) fn validated_window_size(width: f64, height: f64) -> Result<gpui::Siz
         )));
     }
     Ok(gpui::size(gpui::px(width as f32), gpui::px(height as f32)))
+}
+
+/// A Win32 window and the outer size that gives it a content area of the
+/// requested size.
+#[cfg(all(target_os = "windows", ui_thread))]
+struct Win32Frame {
+    hwnd: isize,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(all(target_os = "windows", ui_thread))]
+#[repr(C)]
+#[derive(Default)]
+struct Win32Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(all(target_os = "windows", ui_thread))]
+#[link(name = "user32")]
+extern "system" {
+    fn GetWindowRect(hwnd: isize, rect: *mut Win32Rect) -> i32;
+    fn GetClientRect(hwnd: isize, rect: *mut Win32Rect) -> i32;
+    fn SetWindowPos(
+        hwnd: isize,
+        insert_after: isize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
+}
+
+/// The frame that gives `window` a content area of `size`: the content size
+/// in device pixels plus the window's current border. `None` without a Win32
+/// handle.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn win32_frame_for_content(
+    window: &gpui::Window,
+    size: gpui::Size<gpui::Pixels>,
+) -> Option<Win32Frame> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let hwnd = handle.hwnd.get();
+    let (mut outer, mut content) = (Win32Rect::default(), Win32Rect::default());
+    if unsafe { GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut content) == 0 } {
+        return None;
+    }
+    let scale = window.scale_factor();
+    let device = |pixels: gpui::Pixels| (f32::from(pixels) * scale).round() as i32;
+    Some(Win32Frame {
+        hwnd,
+        width: device(size.width) + (outer.right - outer.left) - (content.right - content.left),
+        height: device(size.height) + (outer.bottom - outer.top) - (content.bottom - content.top),
+    })
+}
+
+/// Resize from the calling thread rather than through `Window::resize`,
+/// which GPUI applies from a task spawned on the UI thread: a size read
+/// straight after it could still see the old size. Called from another
+/// thread, `SetWindowPos` sends the size messages to the window's UI thread
+/// and waits until it has handled them, so GPUI's own resize callback has
+/// updated the window when this returns.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn resize_win32_window(frame: Win32Frame) -> Result<()> {
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    let resized = unsafe {
+        SetWindowPos(
+            frame.hwnd,
+            0,
+            0,
+            0,
+            frame.width,
+            frame.height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if resized == 0 {
+        return Err(Error::from_reason("SetWindowPos failed to resize the window"));
+    }
+    Ok(())
 }
 
 pub(crate) fn window_size(window: &gpui::Window) -> WindowSize {
