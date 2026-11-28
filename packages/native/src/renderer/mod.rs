@@ -4602,7 +4602,10 @@ fn win32_frame_for_content(
     size: gpui::Size<gpui::Pixels>,
 ) -> Option<Win32Frame> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+    // Called as the trait's method: on `&Window`, GPUI's own `window_handle`
+    // (an `AnyWindowHandle`) would be picked instead.
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
         return None;
     };
     let hwnd = handle.hwnd.get();
