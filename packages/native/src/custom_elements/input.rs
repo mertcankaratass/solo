@@ -2,7 +2,8 @@
 //!
 //! Caret blinking is ported from Comet's `crates/ui/src/composer.rs` (MIT).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -15,9 +16,16 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{CustomElement, CustomElementFactory, CustomRenderContext};
+use super::text_editor::revision::{rebase_offset, Bias, Change, RebaseError, RevisionLog};
+use super::text_editor::storage::{Edit, TextStorage};
+use super::text_editor::undo::{EditKind, Transaction, UndoHistory};
+use super::text_editor::Selection;
+use super::{CustomCallContext, CustomElement, CustomElementFactory, CustomRenderContext};
+use crate::element_tree::{TextCaretPayload, TextEditPayload, TextSelectionPayload};
 use crate::renderer::{emit_event_full, EventCallback};
-use crate::theme::Theme;
+use crate::syntax::{HighlightKind, HighlightSpan};
+use crate::text::runs::runs_for_spans;
+use crate::theme::{SyntaxPalette, Theme};
 
 actions!(
     solo_text_editor,
@@ -78,6 +86,98 @@ fn utf16_offset_to_utf8(text: &str, offset: usize) -> usize {
         utf8_offset += character.len_utf8();
     }
     utf8_offset
+}
+
+/// Move a highlight `range` across `change`, as text attributes move: text
+/// inserted inside it joins it, text inserted at either edge stays outside,
+/// and replaced text is cut out.
+fn rebase_highlight(range: Range<usize>, rebase: impl Fn(usize, Bias) -> usize) -> Range<usize> {
+    rebase(range.start, Bias::After)..rebase(range.end, Bias::Before)
+}
+
+/// Move `spans` across `change`, dropping the ones it removed entirely.
+fn map_highlights(spans: &mut Vec<HighlightSpan>, change: Change) {
+    spans.retain_mut(|span| {
+        span.range = rebase_highlight(span.range.clone(), |offset, bias| {
+            rebase_offset(offset, change, bias)
+        });
+        !span.range.is_empty()
+    });
+}
+
+/// Remove `range` from `spans`, keeping the parts of each span outside it.
+fn clear_highlights(spans: &mut Vec<HighlightSpan>, range: Range<usize>) {
+    let mut kept = Vec::with_capacity(spans.len() + 1);
+    for span in spans.drain(..) {
+        if span.range.end <= range.start || span.range.start >= range.end {
+            kept.push(span);
+            continue;
+        }
+        for piece in [span.range.start..range.start, range.end..span.range.end] {
+            if !piece.is_empty() {
+                kept.push(HighlightSpan {
+                    range: piece,
+                    kind: span.kind,
+                });
+            }
+        }
+    }
+    *spans = kept;
+}
+
+/// The runs for an editor's `text`, coloured by the byte ranges in
+/// `highlight`, with the IME composition in `marked` underlined on top.
+fn editor_runs(
+    text: &str,
+    highlight: &[HighlightSpan],
+    palette: &SyntaxPalette,
+    font: &gpui::Font,
+    color: gpui::Hsla,
+    marked: Option<&Range<usize>>,
+) -> Vec<TextRun> {
+    let plain = |len: usize| TextRun {
+        len,
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = if highlight.is_empty() {
+        vec![plain(text.len())]
+    } else {
+        let spans: Vec<_> = highlight
+            .iter()
+            .map(|span| (span.range.clone(), palette.color(span.kind)))
+            .collect();
+        runs_for_spans(text, &spans, font, color)
+    };
+    let Some(marked) = marked else {
+        return runs;
+    };
+    let mut split = Vec::with_capacity(runs.len() + 2);
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len;
+        let from = marked.start.clamp(start, end);
+        let to = marked.end.clamp(from, end);
+        for (piece_start, piece_end, underlined) in [(start, from, false), (from, to, true), (to, end, false)] {
+            if piece_end > piece_start {
+                let mut piece = run.clone();
+                piece.len = piece_end - piece_start;
+                if underlined {
+                    piece.underline = Some(UnderlineStyle {
+                        color: Some(piece.color),
+                        thickness: px(1.0),
+                        wavy: false,
+                    });
+                }
+                split.push(piece);
+            }
+        }
+        start = end;
+    }
+    split
 }
 
 fn single_line_text(text: &str) -> String {
@@ -209,24 +309,24 @@ impl TextEditorElement {
             state: None,
         }
     }
-}
 
-impl CustomElement for TextEditorElement {
-    fn render(
+    /// The editor state, created on first use, with this element's props and
+    /// listeners applied. Render and `call` both go through it, so a call made
+    /// before the first paint sees the latest props too.
+    fn sync_state(
         &mut self,
-        ctx: CustomRenderContext,
-        _window: &mut Window,
+        id: u64,
+        events: &HashSet<String>,
+        callback: &Option<EventCallback>,
+        focus_handle: &FocusHandle,
         cx: &mut Context<crate::renderer::SoloView>,
-    ) -> gpui::AnyElement {
-        let focus_handle = ctx
-            .focus_handle
-            .cloned()
-            .unwrap_or_else(|| cx.focus_handle());
-        let emits_change = ctx.events.contains("change");
-        let emits_submit = ctx.events.contains("submit");
-        let emits_key_down = ctx.events.contains("keyDown");
-        let emits_key_up = ctx.events.contains("keyUp");
-        let callback = ctx.event_callback.clone();
+    ) -> Entity<TextEditorState> {
+        let emits_change = events.contains("change");
+        let emits_submit = events.contains("submit");
+        let emits_key_down = events.contains("keyDown");
+        let emits_key_up = events.contains("keyUp");
+        let emits_selection_change = events.contains("selectionChange");
+        let callback = callback.clone();
 
         let state = self
             .state
@@ -238,8 +338,8 @@ impl CustomElement for TextEditorElement {
                 let min_rows = self.min_rows;
                 let max_rows = self.max_rows;
                 let caret_color = self.theme.caret;
+                let syntax_palette = self.theme.syntax.clone();
                 let callback = callback.clone();
-                let id = ctx.id;
                 let cursor = value.len();
                 let state_focus_handle = focus_handle.clone();
                 cx.new(move |cx| TextEditorState {
@@ -249,8 +349,11 @@ impl CustomElement for TextEditorElement {
                     emits_submit,
                     emits_key_down,
                     emits_key_up,
+                    emits_selection_change,
                     focus_handle: state_focus_handle,
-                    content: value,
+                    content: TextStorage::new(value),
+                    revisions: RevisionLog::new(),
+                    history: UndoHistory::default(),
                     placeholder: placeholder.into(),
                     multiline,
                     read_only,
@@ -273,9 +376,10 @@ impl CustomElement for TextEditorElement {
                     caret_color,
                     blink_anchor: cx.background_executor().now(),
                     blink_task: None,
-                    pending_values: VecDeque::new(),
-                    undo_stack: Vec::new(),
-                    redo_stack: Vec::new(),
+                    syntax_palette,
+                    highlight: Vec::new(),
+                    echoes: VecDeque::new(),
+                    reported_selection: Selection::caret(cursor),
                 })
             })
             .clone();
@@ -287,6 +391,7 @@ impl CustomElement for TextEditorElement {
             state.emits_submit = emits_submit;
             state.emits_key_down = emits_key_down;
             state.emits_key_up = emits_key_up;
+            state.emits_selection_change = emits_selection_change;
             state.placeholder = self.placeholder.clone().into();
             state.read_only = self.read_only;
             state.min_rows = self.min_rows.max(1);
@@ -295,11 +400,29 @@ impl CustomElement for TextEditorElement {
                 state.caret_color = self.theme.caret;
                 cx.notify();
             }
+            state.syntax_palette = self.theme.syntax.clone();
             if prop_changed {
                 state.sync_prop_value(self.value.clone(), cx);
             }
         });
         self.last_prop_value = Some(self.value.clone());
+
+        state
+    }
+}
+
+impl CustomElement for TextEditorElement {
+    fn render(
+        &mut self,
+        ctx: CustomRenderContext,
+        _window: &mut Window,
+        cx: &mut Context<crate::renderer::SoloView>,
+    ) -> gpui::AnyElement {
+        let focus_handle = ctx
+            .focus_handle
+            .cloned()
+            .unwrap_or_else(|| cx.focus_handle());
+        let state = self.sync_state(ctx.id, ctx.events, ctx.event_callback, &focus_handle, cx);
 
         let element_id = gpui::SharedString::from(format!("__solo_editor_{}", ctx.id));
         let mut editor = div()
@@ -370,20 +493,137 @@ impl CustomElement for TextEditorElement {
 
     fn supported_events(&self) -> &[&str] {
         &[
-            "change", "submit", "click", "keyDown", "keyUp", "focus", "blur",
+            "change",
+            "selectionChange",
+            "submit",
+            "click",
+            "keyDown",
+            "keyUp",
+            "focus",
+            "blur",
         ]
     }
 
     fn destroy(&mut self) {
         self.state = None;
     }
+
+    fn call(
+        &mut self,
+        ctx: CustomCallContext,
+        method: &str,
+        args: serde_json::Value,
+        _window: &mut Window,
+        cx: &mut Context<crate::renderer::SoloView>,
+    ) -> Result<serde_json::Value, String> {
+        let focus_handle = ctx
+            .focus_handle
+            .cloned()
+            .unwrap_or_else(|| cx.focus_handle());
+        let state = self.sync_state(ctx.id, ctx.events, ctx.event_callback, &focus_handle, cx);
+        state.update(cx, |state, cx| state.call(method, args, cx))
+    }
 }
 
-#[derive(Clone)]
-struct EditSnapshot {
-    content: String,
-    selected_range: Range<usize>,
-    selection_reversed: bool,
+/// What caused an edit. Reported with `change` events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditOrigin {
+    User,
+    Undo,
+    Redo,
+    /// `applyEdits` from JS.
+    Api,
+    /// A new `value` prop.
+    Value,
+}
+
+/// A reported text, kept as its length and hash rather than a copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Echo {
+    len: usize,
+    hash: u64,
+}
+
+impl Echo {
+    fn of(text: &str) -> Self {
+        let mut hasher = std::hash::DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            len: text.len(),
+            hash: hasher.finish(),
+        }
+    }
+}
+
+impl EditOrigin {
+    fn name(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+            Self::Api => "api",
+            Self::Value => "value",
+        }
+    }
+}
+
+/// An edit or selection from JS, in UTF-16 offsets.
+#[derive(serde::Deserialize)]
+struct EditArg {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SelectionArg {
+    anchor: usize,
+    head: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct SetSelectionsArgs {
+    selections: Vec<SelectionArg>,
+    #[serde(default)]
+    reveal: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ApplyEditsArgs {
+    revision: u64,
+    edits: Vec<EditArg>,
+    selections: Option<Vec<SelectionArg>>,
+    #[serde(default = "default_true")]
+    undoable: bool,
+}
+
+/// A highlight from JS: a theme token over `start..end`, in UTF-16 offsets.
+#[derive(serde::Deserialize)]
+struct HighlightArg {
+    start: usize,
+    end: usize,
+    token: String,
+}
+
+#[derive(serde::Deserialize)]
+struct RangeArg {
+    start: usize,
+    end: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct SetHighlightsArgs {
+    revision: u64,
+    highlights: Vec<HighlightArg>,
+    range: Option<RangeArg>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn parse_args<T: serde::de::DeserializeOwned>(method: &str, args: serde_json::Value) -> Result<T, String> {
+    serde_json::from_value(args).map_err(|error| format!("{method}: {error}"))
 }
 
 struct TextEditorState {
@@ -393,8 +633,11 @@ struct TextEditorState {
     emits_submit: bool,
     emits_key_down: bool,
     emits_key_up: bool,
+    emits_selection_change: bool,
     focus_handle: FocusHandle,
-    content: String,
+    content: TextStorage,
+    revisions: RevisionLog,
+    history: UndoHistory,
     placeholder: SharedString,
     multiline: bool,
     read_only: bool,
@@ -417,9 +660,15 @@ struct TextEditorState {
     caret_color: gpui::Hsla,
     blink_anchor: Instant,
     blink_task: Option<Task<()>>,
-    pending_values: VecDeque<String>,
-    undo_stack: Vec<EditSnapshot>,
-    redo_stack: Vec<EditSnapshot>,
+    syntax_palette: SyntaxPalette,
+    /// The app's highlights (`setHighlights`), as sorted, non-overlapping
+    /// byte ranges of the text. Edits move them.
+    highlight: Vec<HighlightSpan>,
+    /// The texts recent `change` events reported, oldest first. A controlled
+    /// `value` that matches one is that event coming back, not a new value.
+    echoes: VecDeque<Echo>,
+    /// The selection the last `selectionChange` reported.
+    reported_selection: Selection,
 }
 
 impl TextEditorState {
@@ -446,74 +695,406 @@ impl TextEditorState {
         caret_visible(self.blink_anchor.elapsed().as_millis() as u64)
     }
 
-    fn snapshot(&self) -> EditSnapshot {
-        EditSnapshot {
-            content: self.content.clone(),
-            selected_range: self.selected_range.clone(),
-            selection_reversed: self.selection_reversed,
+    fn selection(&self) -> Selection {
+        Selection::from_range(self.selected_range.clone(), self.selection_reversed)
+    }
+
+    fn set_selection(&mut self, selection: Selection) {
+        let anchor = self.content.clamp(selection.anchor);
+        let head = self.content.clamp(selection.head);
+        let selection = Selection { anchor, head };
+        self.selected_range = selection.range();
+        self.selection_reversed = selection.reversed();
+    }
+
+    /// Apply `edits` in order as one revision and return the edits that undo
+    /// them, last first. Callers own the selection and the undo history.
+    fn commit(&mut self, edits: Vec<Edit>, origin: EditOrigin, cx: &mut Context<Self>) -> Vec<Edit> {
+        let mut changes = Vec::with_capacity(edits.len());
+        let mut reported = Vec::new();
+        let mut inverse = Vec::with_capacity(edits.len());
+        for edit in &edits {
+            // The log is in UTF-16, the unit JS holds stale offsets in.
+            let change = self.content.utf16_change(edit);
+            if self.emits_change {
+                reported.push(TextEditPayload {
+                    start: change.start as f64,
+                    end: change.end() as f64,
+                    text: edit.text.clone(),
+                });
+            }
+            changes.push(change);
+            map_highlights(&mut self.highlight, edit.change());
+            inverse.push(self.content.apply(edit));
+        }
+        inverse.reverse();
+        self.revisions.push(changes);
+        if matches!(origin, EditOrigin::User | EditOrigin::Undo | EditOrigin::Redo) {
+            self.follow_cursor = true;
+        }
+        self.reset_blink(cx);
+        self.emit_change(reported, origin);
+        cx.notify();
+        inverse
+    }
+
+    /// Replace `range` with `text` as a user edit.
+    fn edit_range(&mut self, range: Range<usize>, text: &str, kind: EditKind, cx: &mut Context<Self>) {
+        let text = if self.multiline {
+            text.to_string()
+        } else {
+            single_line_text(text)
+        };
+        let before = self.selection();
+        let caret = range.start + text.len();
+        let mut inverse = self.commit(vec![Edit::new(range, text)], EditOrigin::User, cx);
+        self.selected_range = caret..caret;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        let now = cx.background_executor().now();
+        self.history.record(
+            inverse.pop().expect("one edit"),
+            before,
+            self.selection(),
+            kind,
+            now,
+        );
+    }
+
+    /// Replace the selection, or `fallback` when the selection is empty.
+    fn delete_selection_or(&mut self, fallback: Range<usize>, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        let range = if self.selected_range.is_empty() {
+            fallback
+        } else {
+            self.selected_range.clone()
+        };
+        if !range.is_empty() {
+            self.edit_range(range, "", EditKind::Delete, cx);
         }
     }
 
     fn sync_prop_value(&mut self, value: String, cx: &mut Context<Self>) {
-        if let Some(index) = self
-            .pending_values
-            .iter()
-            .rposition(|pending| pending == &value)
-        {
-            self.pending_values.drain(..=index);
+        let echo = Echo::of(&value);
+        if let Some(index) = self.echoes.iter().rposition(|pending| *pending == echo) {
+            self.echoes.drain(..=index);
             return;
         }
-        self.pending_values.clear();
-        self.set_external_text(value, cx);
+        self.echoes.clear();
+        self.set_external_text(&value, cx);
     }
 
-    fn set_external_text(&mut self, value: String, cx: &mut Context<Self>) {
-        if self.content == value {
+    /// Take a new `value` as one edit of what differs, so the selection,
+    /// scroll and undo history carry over. The edit itself is not undoable.
+    fn set_external_text(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(edit) = self.content.diff(value) else {
             return;
-        }
-        self.content = value;
-        let end = self.content.len();
-        self.selected_range = end..end;
-        self.selection_reversed = false;
+        };
+        let change = edit.change();
+        let before = self.selection();
+        self.commit(vec![edit], EditOrigin::Value, cx);
+        self.set_selection(before.rebase(change));
         self.marked_range = None;
-        self.scroll_top = 0.0;
-        self.scroll_left = 0.0;
-        self.follow_cursor = true;
-        self.reset_blink(cx);
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-        cx.notify();
+        self.history.rebase(change);
     }
 
-    fn emit_change(&mut self) {
+    fn emit_change(&mut self, edits: Vec<TextEditPayload>, origin: EditOrigin) {
         if self.emits_change {
-            self.pending_values.push_back(self.content.clone());
-            while self.pending_values.len() > 32 {
-                self.pending_values.pop_front();
+            // A `value` edit is already what the prop says.
+            if origin != EditOrigin::Value {
+                self.echoes.push_back(Echo::of(self.content.as_str()));
+                while self.echoes.len() > 32 {
+                    self.echoes.pop_front();
+                }
             }
             emit_event_full(&self.callback, self.element_id, "change", |payload| {
-                payload.value = Some(self.content.clone());
+                payload.value = Some(self.content.as_str().to_string());
+                payload.revision = Some(self.revisions.revision() as f64);
+                payload.edits = Some(edits);
+                payload.origin = Some(origin.name().to_string());
             });
         }
+    }
+
+    /// Report the selection if it moved since the last report. Runs once per
+    /// frame from prepaint, after layout, so several moves in one frame make
+    /// one event and the caret position matches what is drawn.
+    fn emit_selection_change(&mut self, bounds: Bounds<Pixels>) {
+        let selection = self.selection();
+        if selection == self.reported_selection {
+            return;
+        }
+        self.reported_selection = selection;
+        if !self.emits_selection_change {
+            return;
+        }
+        let caret = self.point_for_index(selection.head).map(|caret| TextCaretPayload {
+            x: f32::from(bounds.left() + caret.x - px(self.scroll_left)) as f64,
+            y: f32::from(bounds.top() + caret.y - px(self.scroll_top)) as f64,
+            height: f32::from(self.line_height) as f64,
+        });
+        let selections = vec![TextSelectionPayload {
+            anchor: self.offset_to_utf16(selection.anchor) as f64,
+            head: self.offset_to_utf16(selection.head) as f64,
+        }];
+        let revision = self.revisions.revision() as f64;
+        emit_event_full(&self.callback, self.element_id, "selectionChange", |payload| {
+            payload.revision = Some(revision);
+            payload.selections = Some(selections);
+            payload.caret = caret;
+        });
+    }
+
+    /// Run a controller method from JS. Offsets in and out are UTF-16.
+    fn call(
+        &mut self,
+        method: &str,
+        args: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        match method {
+            "revision" => Ok(self.revisions.revision().into()),
+            "getText" => Ok(self.content.as_str().into()),
+            "getSelections" => {
+                let selection = self.selection();
+                Ok(serde_json::json!([{
+                    "anchor": self.offset_to_utf16(selection.anchor),
+                    "head": self.offset_to_utf16(selection.head),
+                }]))
+            }
+            "setSelections" => {
+                let args: SetSelectionsArgs = parse_args(method, args)?;
+                let selection = self.primary_selection(&args.selections, method)?;
+                self.set_selection(selection);
+                self.marked_range = None;
+                self.history.break_group();
+                self.follow_cursor = args.reveal;
+                self.reset_blink(cx);
+                cx.notify();
+                Ok(serde_json::Value::Null)
+            }
+            "applyEdits" => {
+                let args: ApplyEditsArgs = parse_args(method, args)?;
+                self.apply_edits_from_js(args, cx)
+            }
+            "setHighlights" => {
+                let args: SetHighlightsArgs = parse_args(method, args)?;
+                self.set_highlights_from_js(args, cx)
+            }
+            _ => Err(format!("<{}> has no method {method:?}", self.element_type())),
+        }
+    }
+
+    fn element_type(&self) -> &'static str {
+        if self.multiline {
+            "textarea"
+        } else {
+            "input"
+        }
+    }
+
+    /// The last of `selections`, in bytes of the current text. Phase 1 keeps
+    /// one selection, so the others are dropped.
+    fn primary_selection(&self, selections: &[SelectionArg], method: &str) -> Result<Selection, String> {
+        let primary = selections
+            .last()
+            .ok_or_else(|| format!("{method}: selections is empty"))?;
+        Ok(Selection {
+            anchor: self.offset_from_utf16(primary.anchor),
+            head: self.offset_from_utf16(primary.head),
+        })
+    }
+
+    /// `applyEdits`: rebase the edits from their revision to this one, then
+    /// apply them as one revision. A rebase that runs into a later edit, or
+    /// past the log, rejects the whole call and changes nothing.
+    fn apply_edits_from_js(
+        &mut self,
+        args: ApplyEditsArgs,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        let mut edits = args.edits;
+        if let Some(edit) = edits.iter().find(|edit| edit.start > edit.end) {
+            return Err(format!(
+                "applyEdits: edit {}..{} ends before it starts",
+                edit.start, edit.end
+            ));
+        }
+        edits.sort_by_key(|edit| edit.start);
+        if edits.windows(2).any(|pair| pair[0].end > pair[1].start) {
+            return Err("applyEdits: edits overlap".into());
+        }
+
+        let rejected = |reason: &str, revision: u64| {
+            Ok(serde_json::json!({ "applied": false, "reason": reason, "revision": revision }))
+        };
+        let mut ranges = Vec::with_capacity(edits.len());
+        for edit in &edits {
+            match self.revisions.rebase_range(edit.start..edit.end, args.revision) {
+                Ok(range) => ranges.push(range),
+                Err(RebaseError::Conflict) => return rejected("conflict", self.revisions.revision()),
+                Err(RebaseError::Expired) => return rejected("expired", self.revisions.revision()),
+            }
+        }
+        if ranges.windows(2).any(|pair| pair[0].end > pair[1].start) {
+            return rejected("conflict", self.revisions.revision());
+        }
+        let length = self.content.utf16_len();
+        if let Some(range) = ranges.iter().find(|range| range.end > length) {
+            return Err(format!(
+                "applyEdits: edit {}..{} ends past the text, which is {length} long",
+                range.start, range.end
+            ));
+        }
+
+        // Last first, so each edit's offsets hold when it is applied.
+        let edits: Vec<Edit> = ranges
+            .iter()
+            .zip(&edits)
+            .rev()
+            .map(|(range, edit)| {
+                let text = if self.multiline {
+                    edit.text.clone()
+                } else {
+                    single_line_text(&edit.text)
+                };
+                Edit::new(
+                    self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end),
+                    text,
+                )
+            })
+            .collect();
+        let before = self.selection();
+        if !edits.is_empty() {
+            let inverse = self.commit(edits.clone(), EditOrigin::Api, cx);
+            let after = match &args.selections {
+                Some(selections) => self.primary_selection(selections, "applyEdits")?,
+                None => edits.iter().fold(before, |selection, edit| selection.rebase(edit.change())),
+            };
+            self.set_selection(after);
+            self.marked_range = None;
+            if args.undoable {
+                self.history
+                    .record_transaction(Transaction::new(inverse, before, self.selection()));
+            } else {
+                for edit in &edits {
+                    self.history.rebase(edit.change());
+                }
+            }
+        } else if let Some(selections) = &args.selections {
+            let selection = self.primary_selection(selections, "applyEdits")?;
+            self.set_selection(selection);
+            self.history.break_group();
+            cx.notify();
+        }
+        Ok(serde_json::json!({ "applied": true, "revision": self.revisions.revision() }))
+    }
+
+    /// `setHighlights`: replace the highlights inside `range` (all of them
+    /// without one) with `highlights`, both made against `revision` and moved
+    /// past the edits since, as if they had been set then.
+    fn set_highlights_from_js(
+        &mut self,
+        args: SetHighlightsArgs,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        let mut spans = Vec::with_capacity(args.highlights.len());
+        for highlight in &args.highlights {
+            if highlight.start > highlight.end {
+                return Err(format!(
+                    "setHighlights: highlight {}..{} ends before it starts",
+                    highlight.start, highlight.end
+                ));
+            }
+            let kind = HighlightKind::from_token(&highlight.token).ok_or_else(|| {
+                format!("setHighlights: unknown token {:?}", highlight.token)
+            })?;
+            spans.push((highlight.start..highlight.end, kind));
+        }
+        spans.sort_by_key(|(range, _)| range.start);
+        if spans.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+            return Err("setHighlights: highlights overlap".into());
+        }
+        if let Some(range) = &args.range {
+            if range.start > range.end {
+                return Err(format!(
+                    "setHighlights: range {}..{} ends before it starts",
+                    range.start, range.end
+                ));
+            }
+            if let Some((outside, _)) = spans
+                .iter()
+                .find(|(span, _)| span.start < range.start || span.end > range.end)
+            {
+                return Err(format!(
+                    "setHighlights: highlight {}..{} is outside range {}..{}",
+                    outside.start, outside.end, range.start, range.end
+                ));
+            }
+        }
+
+        // Expiry is the only way a rebase fails, and it fails for any offset.
+        if self.revisions.rebase_offset(0, args.revision, Bias::After).is_err() {
+            return Ok(serde_json::json!({
+                "applied": false,
+                "reason": "expired",
+                "revision": self.revisions.revision(),
+            }));
+        }
+        let revisions = &self.revisions;
+        let rebase = |range: Range<usize>| {
+            rebase_highlight(range, |offset, bias| {
+                revisions
+                    .rebase_offset(offset, args.revision, bias)
+                    .unwrap_or(offset)
+            })
+        };
+        let length = self.content.utf16_len();
+        let range = match &args.range {
+            Some(range) => {
+                let range = rebase(range.start..range.end);
+                range.start.min(length)..range.end.min(length)
+            }
+            None => 0..length,
+        };
+        // Ascending UTF-16 offsets: the range around the spans in order.
+        let mut offsets = vec![range.start];
+        for (span, _) in &spans {
+            let span = rebase(span.clone());
+            if span.end > length {
+                return Err(format!(
+                    "setHighlights: highlight ends at {} past the text, which is {length} long",
+                    span.end
+                ));
+            }
+            offsets.extend([span.start, span.end]);
+        }
+        offsets.push(range.end);
+        let bytes = self.content.offsets_from_utf16(&offsets);
+
+        clear_highlights(&mut self.highlight, bytes[0]..bytes[bytes.len() - 1]);
+        let added = bytes[1..bytes.len() - 1]
+            .chunks(2)
+            .zip(&spans)
+            .filter(|(span, _)| span[0] < span[1])
+            .map(|(span, (_, kind))| HighlightSpan {
+                range: span[0]..span[1],
+                kind: *kind,
+            });
+        self.highlight.extend(added);
+        self.highlight.sort_by_key(|span| span.range.start);
+        cx.notify();
+        Ok(serde_json::json!({ "applied": true, "revision": self.revisions.revision() }))
     }
 
     fn emit_submit(&self) {
         if self.emits_submit {
             emit_event_full(&self.callback, self.element_id, "submit", |payload| {
-                payload.value = Some(self.content.clone());
+                payload.value = Some(self.content.as_str().to_string());
             });
         }
-    }
-
-    fn restore(&mut self, snapshot: EditSnapshot, cx: &mut Context<Self>) {
-        self.content = snapshot.content;
-        self.selected_range = snapshot.selected_range;
-        self.selection_reversed = snapshot.selection_reversed;
-        self.marked_range = None;
-        self.follow_cursor = true;
-        self.reset_blink(cx);
-        self.emit_change();
-        cx.notify();
     }
 
     fn cursor_offset(&self) -> usize {
@@ -525,16 +1106,18 @@ impl TextEditorState {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = offset.min(self.content.len());
+        let offset = self.content.clamp(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
+        self.history.break_group();
         self.follow_cursor = true;
         self.reset_blink(cx);
         cx.notify();
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = offset.min(self.content.len());
+        let offset = self.content.clamp(offset);
+        self.history.break_group();
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
@@ -551,6 +1134,7 @@ impl TextEditorState {
 
     fn previous_boundary(&self, offset: usize) -> usize {
         self.content
+            .as_str()
             .grapheme_indices(true)
             .rev()
             .find_map(|(index, _)| (index < offset).then_some(index))
@@ -559,6 +1143,7 @@ impl TextEditorState {
 
     fn next_boundary(&self, offset: usize) -> usize {
         self.content
+            .as_str()
             .grapheme_indices(true)
             .find_map(|(index, _)| (index > offset).then_some(index))
             .unwrap_or(self.content.len())
@@ -566,6 +1151,7 @@ impl TextEditorState {
 
     fn previous_word_boundary(&self, offset: usize) -> usize {
         self.content
+            .as_str()
             .split_word_bound_indices()
             .rev()
             .find_map(|(index, word)| (index < offset && !word.trim().is_empty()).then_some(index))
@@ -574,6 +1160,7 @@ impl TextEditorState {
 
     fn next_word_boundary(&self, offset: usize) -> usize {
         self.content
+            .as_str()
             .split_word_bound_indices()
             .find_map(|(index, word)| {
                 let end = index + word.len();
@@ -583,15 +1170,7 @@ impl TextEditorState {
     }
 
     fn line_range_at(&self, offset: usize) -> Range<usize> {
-        let start = self.content[..offset]
-            .rfind('\n')
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        let end = self.content[offset..]
-            .find('\n')
-            .map(|index| offset + index)
-            .unwrap_or(self.content.len());
-        start..end
+        self.content.line_range_at(offset)
     }
 
     fn visual_line_boundary(&self, end: bool) -> usize {
@@ -605,32 +1184,14 @@ impl TextEditorState {
         ))
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            let previous = self.previous_boundary(self.cursor_offset());
-            if previous == self.cursor_offset() {
-                return;
-            }
-            self.select_to(previous, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(self.previous_boundary(cursor)..cursor, cx);
     }
 
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            let next = self.next_boundary(self.cursor_offset());
-            if next == self.cursor_offset() {
-                return;
-            }
-            self.select_to(next, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(cursor..self.next_boundary(cursor), cx);
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -686,6 +1247,7 @@ impl TextEditorState {
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
+        self.history.break_group();
         self.reset_blink(cx);
         cx.notify();
     }
@@ -738,78 +1300,35 @@ impl TextEditorState {
         self.select_to(self.next_word_boundary(self.cursor_offset()), cx);
     }
 
-    fn delete_word_left(
-        &mut self,
-        _: &DeleteWordLeft,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            self.select_to(self.previous_word_boundary(self.cursor_offset()), cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(self.previous_word_boundary(cursor)..cursor, cx);
     }
 
-    fn delete_word_right(
-        &mut self,
-        _: &DeleteWordRight,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            self.select_to(self.next_word_boundary(self.cursor_offset()), cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+    fn delete_word_right(&mut self, _: &DeleteWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(cursor..self.next_word_boundary(cursor), cx);
     }
 
     fn delete_to_line_start(
         &mut self,
         _: &DeleteToLineStart,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            let start = self.line_range_at(self.cursor_offset()).start;
-            if start == self.cursor_offset() {
-                return;
-            }
-            self.select_to(start, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(self.line_range_at(cursor).start..cursor, cx);
     }
 
-    fn delete_to_line_end(
-        &mut self,
-        _: &DeleteToLineEnd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.read_only {
-            return;
-        }
-        if self.selected_range.is_empty() {
-            let end = self.line_range_at(self.cursor_offset()).end;
-            if end == self.cursor_offset() {
-                return;
-            }
-            self.select_to(end, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+    fn delete_to_line_end(&mut self, _: &DeleteToLineEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.delete_selection_or(cursor..self.line_range_at(cursor).end, cx);
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
+                self.content.as_str()[self.selected_range.clone()].to_string(),
             ));
         }
     }
@@ -819,15 +1338,16 @@ impl TextEditorState {
             return;
         }
         self.copy(&Copy, window, cx);
-        self.replace_text_in_range(None, "", window, cx);
+        self.edit_range(self.selected_range.clone(), "", EditKind::Other, cx);
     }
 
-    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text, window, cx);
+            let range = self.marked_range.clone().unwrap_or(self.selected_range.clone());
+            self.edit_range(range, &text, EditKind::Other, cx);
         }
     }
 
@@ -835,9 +1355,11 @@ impl TextEditorState {
         if self.read_only {
             return;
         }
-        if let Some(previous) = self.undo_stack.pop() {
-            self.redo_stack.push(self.snapshot());
-            self.restore(previous, cx);
+        if let Some(transaction) = self.history.pop_undo() {
+            let redo = self.commit(transaction.inverse.clone(), EditOrigin::Undo, cx);
+            self.marked_range = None;
+            self.set_selection(transaction.before);
+            self.history.push_redo(transaction.with_inverse(redo));
         }
     }
 
@@ -845,15 +1367,18 @@ impl TextEditorState {
         if self.read_only {
             return;
         }
-        if let Some(next) = self.redo_stack.pop() {
-            self.undo_stack.push(self.snapshot());
-            self.restore(next, cx);
+        if let Some(transaction) = self.history.pop_redo() {
+            let undo = self.commit(transaction.inverse.clone(), EditOrigin::Redo, cx);
+            self.marked_range = None;
+            self.set_selection(transaction.after);
+            self.history.push_redone(transaction.with_inverse(undo));
         }
     }
 
-    fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+    fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
         if self.multiline && !self.read_only {
-            self.replace_text_in_range(None, "\n", window, cx);
+            let range = self.marked_range.clone().unwrap_or(self.selected_range.clone());
+            self.edit_range(range, "\n", EditKind::Other, cx);
         }
     }
 
@@ -979,29 +1504,11 @@ impl TextEditorState {
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-        for character in self.content.chars() {
-            if utf16_count >= offset {
-                break;
-            }
-            utf16_count += character.len_utf16();
-            utf8_offset += character.len_utf8();
-        }
-        utf8_offset
+        self.content.offset_from_utf16(offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf16_offset = 0;
-        let mut utf8_count = 0;
-        for character in self.content.chars() {
-            if utf8_count >= offset {
-                break;
-            }
-            utf8_count += character.len_utf8();
-            utf16_offset += character.len_utf16();
-        }
-        utf16_offset
+        self.content.offset_to_utf16(offset)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -1016,7 +1523,7 @@ impl TextEditorState {
         let (display, is_placeholder) = if self.content.is_empty() {
             (self.placeholder.clone(), true)
         } else {
-            (SharedString::from(self.content.clone()), false)
+            (SharedString::from(self.content.as_str().to_string()), false)
         };
         let font_size = style.font_size.to_pixels(window.rem_size());
         self.line_height = window.line_height();
@@ -1025,28 +1532,24 @@ impl TextEditorState {
         } else {
             style.color
         };
-        let run = |len: usize, underline: bool| TextRun {
-            len,
-            font: style.font(),
-            color,
-            background_color: None,
-            underline: underline.then_some(UnderlineStyle {
-                color: Some(color),
-                thickness: px(1.0),
-                wavy: false,
-            }),
-            strikethrough: None,
-        };
-        let runs = match self.marked_range.as_ref() {
-            Some(marked) if !is_placeholder => vec![
-                run(marked.start, false),
-                run(marked.len(), true),
-                run(display.len() - marked.end, false),
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect(),
-            _ => vec![run(display.len(), false)],
+        let runs = if is_placeholder {
+            vec![TextRun {
+                len: display.len(),
+                font: style.font(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }]
+        } else {
+            editor_runs(
+                self.content.as_str(),
+                &self.highlight,
+                &self.syntax_palette,
+                &style.font(),
+                color,
+                self.marked_range.as_ref(),
+            )
         };
         let wrap_width = self.multiline.then_some(width);
         let lines = window
@@ -1121,7 +1624,7 @@ impl EntityInputHandler for TextEditorState {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
-        self.content.get(range).map(str::to_string)
+        self.content.as_str().get(range).map(str::to_string)
     }
 
     fn selected_text_range(
@@ -1162,25 +1665,16 @@ impl EntityInputHandler for TextEditorState {
             .map(|range| self.range_from_utf16(range))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        if self.marked_range.is_none() {
-            self.undo_stack.push(self.snapshot());
-            self.redo_stack.clear();
-        }
-        let replacement = if self.multiline {
-            new_text.to_string()
+        let kind = if self.marked_range.is_some() {
+            EditKind::Compose
+        } else if new_text.contains(['\n', '\r']) || range.len() > 0 && !new_text.is_empty() {
+            EditKind::Other
+        } else if new_text.is_empty() {
+            EditKind::Delete
         } else {
-            single_line_text(new_text)
+            EditKind::Insert
         };
-        self.content =
-            self.content[..range.start].to_owned() + &replacement + &self.content[range.end..];
-        let cursor = range.start + replacement.len();
-        self.selected_range = cursor..cursor;
-        self.selection_reversed = false;
-        self.marked_range = None;
-        self.follow_cursor = true;
-        self.reset_blink(cx);
-        self.emit_change();
-        cx.notify();
+        self.edit_range(range, new_text, kind, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1199,17 +1693,19 @@ impl EntityInputHandler for TextEditorState {
             .map(|range| self.range_from_utf16(range))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        if self.marked_range.is_none() {
-            self.undo_stack.push(self.snapshot());
-            self.redo_stack.clear();
-        }
         let replacement = if self.multiline {
             new_text.to_string()
         } else {
             single_line_text(new_text)
         };
-        self.content =
-            self.content[..range.start].to_owned() + &replacement + &self.content[range.end..];
+        // The first composition edit starts a transaction like typing does;
+        // the rest of the composition joins it.
+        let kind = if self.marked_range.is_some() {
+            EditKind::Compose
+        } else {
+            EditKind::Insert
+        };
+        self.edit_range(range.clone(), &replacement, kind, cx);
         self.marked_range =
             (!replacement.is_empty()).then_some(range.start..range.start + replacement.len());
         self.selected_range = new_selected_range_utf16
@@ -1219,10 +1715,6 @@ impl EntityInputHandler for TextEditorState {
                     ..range.start + utf16_offset_to_utf8(&replacement, selected.end)
             })
             .unwrap_or_else(|| range.start + replacement.len()..range.start + replacement.len());
-        self.follow_cursor = true;
-        self.reset_blink(cx);
-        self.emit_change();
-        cx.notify();
     }
 
     fn bounds_for_range(
@@ -1260,13 +1752,14 @@ impl EntityInputHandler for TextEditorState {
     ) {
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
+        self.history.break_group();
         self.follow_cursor = true;
         self.reset_blink(cx);
         cx.notify();
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.content.encode_utf16().count())
+        Some(self.content.utf16_len())
     }
 
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
@@ -1419,6 +1912,7 @@ impl gpui::Element for EditorTextElement {
         self.input.update(cx, |input, _| {
             input.last_bounds = Some(bounds);
             input.clamp_scroll(f32::from(bounds.size.width), f32::from(bounds.size.height));
+            input.emit_selection_change(bounds);
         });
         let input = self.input.read(cx);
         let origin = point(
@@ -1505,7 +1999,7 @@ impl gpui::Element for EditorTextElement {
                     let display = if input.content.is_empty() {
                         input.placeholder.clone()
                     } else {
-                        input.content.clone().into()
+                        input.content.as_str().to_string().into()
                     };
                     (
                         std::mem::take(&mut input.last_lines),
@@ -1554,6 +2048,92 @@ impl gpui::IntoElement for EditorTextElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::syntax::HighlightKind;
+
+    fn span(range: Range<usize>, kind: HighlightKind) -> HighlightSpan {
+        HighlightSpan { range, kind }
+    }
+
+    #[test]
+    fn runs_color_each_line_and_underline_the_composition() {
+        let palette = Theme::dark().syntax;
+        let plain = gpui::hsla(0.0, 0.0, 1.0, 1.0);
+        let font = gpui::font("Menlo");
+        // " é" is three bytes: the run lengths must follow bytes, not chars.
+        let text = "ab\nSELECT é";
+        let highlight = vec![span(3..9, HighlightKind::Keyword)];
+
+        let runs = editor_runs(text, &highlight, &palette, &font, plain, None);
+        let lens: Vec<_> = runs.iter().map(|run| run.len).collect();
+        assert_eq!(lens, [3, 6, 3]);
+        assert_eq!(runs[1].color, palette.keyword);
+        assert_eq!(runs[2].color, plain);
+
+        // The composition "b\nSE" splits the first and keyword runs.
+        let runs = editor_runs(text, &highlight, &palette, &font, plain, Some(&(1..5)));
+        let shape: Vec<_> = runs
+            .iter()
+            .map(|run| (run.len, run.color == palette.keyword, run.underline.is_some()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (1, false, false),
+                (2, false, true),
+                (2, true, true),
+                (4, true, false),
+                (3, false, false),
+            ]
+        );
+        assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text.len());
+    }
+
+    #[test]
+    fn runs_without_highlight_are_one_plain_run() {
+        let palette = Theme::dark().syntax;
+        let plain = gpui::hsla(0.0, 0.0, 1.0, 1.0);
+        let runs = editor_runs("a\nb", &[], &palette, &gpui::font("Menlo"), plain, None);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].len, 3);
+    }
+
+    #[test]
+    fn edits_move_highlights_like_text_attributes() {
+        let keyword = |range: Range<usize>| span(range, HighlightKind::Keyword);
+        let mapped = |change: Change| {
+            let mut spans = vec![keyword(2..5)];
+            map_highlights(&mut spans, change);
+            spans
+        };
+        let change = |start, old_len, new_len| Change {
+            start,
+            old_len,
+            new_len,
+        };
+        // Insertions before, at either edge, inside and after.
+        assert_eq!(mapped(change(0, 0, 3)), [keyword(5..8)]);
+        assert_eq!(mapped(change(2, 0, 3)), [keyword(5..8)]);
+        assert_eq!(mapped(change(5, 0, 3)), [keyword(2..5)]);
+        assert_eq!(mapped(change(3, 0, 3)), [keyword(2..8)]);
+        assert_eq!(mapped(change(6, 0, 3)), [keyword(2..5)]);
+        // Deletions cut the span, and one covering it removes it.
+        assert_eq!(mapped(change(1, 2, 0)), [keyword(1..3)]);
+        assert_eq!(mapped(change(4, 3, 0)), [keyword(2..4)]);
+        assert_eq!(mapped(change(1, 5, 0)), []);
+    }
+
+    #[test]
+    fn clearing_a_range_keeps_the_parts_of_spans_outside_it() {
+        let keyword = |range: Range<usize>| span(range, HighlightKind::Keyword);
+        let string = |range: Range<usize>| span(range, HighlightKind::String);
+        let mut spans = vec![keyword(0..4), string(6..8), keyword(10..14)];
+        clear_highlights(&mut spans, 2..12);
+        assert_eq!(spans, [keyword(0..2), keyword(12..14)]);
+
+        let mut spans = vec![keyword(0..4)];
+        clear_highlights(&mut spans, 4..6);
+        assert_eq!(spans, [keyword(0..4)]);
+    }
 
     #[test]
     fn ime_offsets_are_relative_to_replacement_text() {

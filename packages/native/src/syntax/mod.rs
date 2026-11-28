@@ -98,6 +98,38 @@ pub enum HighlightKind {
 }
 
 impl HighlightKind {
+    /// The kind a theme token name stands for: the keys of the `syntax`
+    /// palette, such as `keyword` or `stringSpecial`.
+    pub fn from_token(token: &str) -> Option<Self> {
+        Some(match token {
+            "comment" => Self::Comment,
+            "keyword" => Self::Keyword,
+            "string" => Self::String,
+            "stringSpecial" => Self::StringSpecial,
+            "escape" => Self::Escape,
+            "number" => Self::Number,
+            "boolean" => Self::Boolean,
+            "typeName" => Self::Type,
+            "typeBuiltin" => Self::TypeBuiltin,
+            "constructor" => Self::Constructor,
+            "function" => Self::Function,
+            "functionBuiltin" => Self::FunctionBuiltin,
+            "macroName" => Self::Macro,
+            "property" => Self::Property,
+            "constant" => Self::Constant,
+            "variable" => Self::Variable,
+            "variableSpecial" => Self::VariableSpecial,
+            "parameter" => Self::Parameter,
+            "operator" => Self::Operator,
+            "punctuation" => Self::Punctuation,
+            "tag" => Self::Tag,
+            "attribute" => Self::Attribute,
+            "label" => Self::Label,
+            "invalid" => Self::Invalid,
+            _ => return None,
+        })
+    }
+
     /// Stable precedence used to resolve overlapping parser captures.
     /// Without it, nested captures resolve by iteration order and a string
     /// inside a macro flickers between two colours across parses.

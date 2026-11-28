@@ -147,6 +147,12 @@ markdown code blocks is opt-in: build `@solo/native` with a `syntax-*`
 feature (`syntax-all` adds every grammar, about 8 MB). Without one, code
 renders as plain text.
 
+**Text editors.** `<input>` and `<textarea>` report each change as edits with
+a revision, report caret and selection moves, keep the caret when `value`
+changes, and take edits, selections and highlights from code through their
+`ref`, so an app can highlight with any tokenizer or parser it chooses. See
+[text-editor.md](docs/text-editor.md).
+
 **Desktop integration.** Everything below works on macOS. Linux and Windows
 coverage is listed under [Platform status](#platform-status).
 

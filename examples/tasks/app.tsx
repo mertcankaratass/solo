@@ -13,10 +13,16 @@
  *   would otherwise pin it to content height → nothing to scroll).
  */
 
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, onSettled, Show } from "solid-js"
 import { createStore } from "solid-js"
 import { createContextMenu, View, Text, Button, getScreens, onOpenUrls, openWindow } from "@solo/solid"
-import type { AppWindow, ContextMenuAnchor, StyleDesc } from "@solo/solid"
+import type {
+  AppWindow,
+  ContextMenuAnchor,
+  StyleDesc,
+  TextareaController,
+  TextHighlight,
+} from "@solo/solid"
 
 interface Task {
   id: number
@@ -345,11 +351,43 @@ function StatsWindow(props: {
   )
 }
 
+const SQL_KEYWORDS = new Set(
+  "SELECT FROM WHERE AND OR NOT IN IS NULL TRUE FALSE ORDER BY GROUP LIMIT AS JOIN ON".split(" ")
+)
+
+// The editor paints whatever highlights the app gives it; this one is a
+// small regex tokenizer. A real app could use Tree-sitter or Shiki instead.
+function sqlHighlights(text: string): TextHighlight[] {
+  const highlights: TextHighlight[] = []
+  for (const match of text.matchAll(/--[^\n]*|'(?:[^']|'')*'?|\b\d+\b|\b[A-Za-z_]+\b/g)) {
+    const word = match[0]
+    const token = word.startsWith("--")
+      ? "comment"
+      : word.startsWith("'")
+        ? "string"
+        : /^\d/.test(word)
+          ? "number"
+          : SQL_KEYWORDS.has(word.toUpperCase())
+            ? "keyword"
+            : undefined
+    if (token) highlights.push({ start: match.index, end: match.index + word.length, token })
+  }
+  return highlights
+}
+
 export function TasksApp() {
   // A store keeps every task object identity-stable: toggling mutates one
   // property in place so only that row's style/marker updates natively.
   const [tasks, setTasks] = createStore<Task[]>(makeTasks())
   const [draft, setDraft] = createSignal("")
+  const [query, setQuery] = createSignal("SELECT title FROM tasks WHERE completed = false")
+  const [querySelection, setQuerySelection] = createSignal("none")
+  let queryEditor: TextareaController | undefined
+  onSettled(() => {
+    if (queryEditor) {
+      queryEditor.setHighlights(queryEditor.revision(), sqlHighlights(queryEditor.getText()))
+    }
+  })
   const [menuStatus, setMenuStatus] = createSignal("idle")
 
   const openMenu = (taskId: number, anchor: ContextMenuAnchor) => {
@@ -548,6 +586,29 @@ export function TasksApp() {
           <Text style={{ fontSize: 14, fontWeight: "bold", color: "#1e1e2e" }}>+ Add task</Text>
         </Button>
       </View>
+
+      {/* Saved query: a SQL editor that reports its selection */}
+      <textarea
+        ref={(editor: TextareaController) => (queryEditor = editor)}
+        value={query()}
+        maxRows={3}
+        onChange={(e) => {
+          // Highlight the event's own text: the signal reads the old value
+          // until Solid flushes.
+          const text = String(e.value ?? "")
+          setQuery(text)
+          queryEditor?.setHighlights(e.revision ?? 0, sqlHighlights(text))
+        }}
+        onSelectionChange={(e) => {
+          const selection = e.selections?.[0]
+          if (selection) setQuerySelection(`${selection.anchor}-${selection.head}`)
+        }}
+        testId="query-editor"
+        style={{ marginTop: 8 }}
+      />
+      <Text testId="query-selection" style={{ fontSize: 12, color: "#a6adc8" }}>
+        {`Selection ${querySelection()}`}
+      </Text>
     </View>
   )
 }

@@ -769,6 +769,25 @@ mod tests {
     }
 
     #[test]
+    fn highlight_tokens_are_the_syntax_palette_keys() {
+        use crate::syntax::HighlightKind;
+        let tokens = [
+            "comment", "keyword", "string", "stringSpecial", "escape", "number", "boolean",
+            "typeName", "typeBuiltin", "constructor", "function", "functionBuiltin", "macroName",
+            "property", "constant", "variable", "variableSpecial", "parameter", "operator",
+            "punctuation", "tag", "attribute", "label", "invalid",
+        ];
+        for token in tokens {
+            let kind = HighlightKind::from_token(token).unwrap_or_else(|| panic!("{token}"));
+            let o: ThemeOverride =
+                serde_json::from_str(&format!(r##"{{ "syntax": {{ "{token}": "#123456" }} }}"##)).unwrap();
+            let palette = Theme::dark().with_override(&o).syntax;
+            assert_eq!(palette.color(kind), gpui::rgba(0x123456ff).into(), "{token}");
+        }
+        assert_eq!(HighlightKind::from_token("embedded"), None);
+    }
+
+    #[test]
     fn metrics_override_touches_only_named_numbers() {
         let base = Theme::dark();
         let o: ThemeOverride = serde_json::from_str(

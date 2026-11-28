@@ -1688,6 +1688,17 @@ impl TestSoloRenderer {
         Ok(offset.map(|[x, y]| vec![x, y]))
     }
 
+    /// Call `method` on a custom element. Mirrors `SoloRenderer::call_element`.
+    #[napi]
+    pub fn call_element(&self, element_id: f64, method: String, args_json: String) -> Result<String> {
+        let id = to_element_id(element_id)?;
+        let args = crate::renderer::parse_call_args(&args_json)?;
+        let result = in_view(self.window_root_of(Some(element_id))?, move |view, window, cx| {
+            view.call_element(id, &method, args, window, cx)
+        })?;
+        crate::renderer::call_result_json(result)
+    }
+
     /// Capture a screenshot of the current rendered state and save as PNG.
     /// macOS renders through Metal, Linux through the wgpu headless renderer.
     #[napi]
