@@ -2,8 +2,9 @@
 /// font style, focus / focusVisible) on the GPU test renderer.
 
 import fs from "fs"
-import { createSignal } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { beforeEach, describe, expect, it } from "vitest"
+import { flushMutations } from "../runtime.js"
 import { createSolidNativeTestRoot, hasNativeTestRenderer } from "../testing.js"
 import type { SolidNativeTestRoot } from "../testing.js"
 import { Text, View } from "../components.js"
@@ -62,6 +63,8 @@ describeNative("visual styles (#178)", () => {
 
     if (isCI) return
     setWithShadow(false)
+    flush()
+    flushMutations()
     const second = capture("shadow-off")
     const [r2, g2, b2] = second.rgb(145, 100)
     expect(r2).toBeGreaterThan(230)
@@ -142,6 +145,8 @@ describeNative("visual styles (#178)", () => {
     const withDeco = capture("text-underline-on")
     if (isCI) return
     setDecorated(false)
+    flush()
+    flushMutations()
     const withoutDeco = capture("text-underline-off")
 
     // The decorated and undecorated renders must differ in painted pixels.
@@ -160,7 +165,6 @@ describeNative("visual styles (#178)", () => {
     testRoot.render(() => (
       <View style={{ width: "100%", height: "100%", backgroundColor: "#000000" }}>
         <div
-          testId="focus-target"
           tabIndex={0}
           style={{
             width: 100,
@@ -169,8 +173,12 @@ describeNative("visual styles (#178)", () => {
             focus: { backgroundColor: "#00ff00" },
           }}
         />
+        <div tabIndex={1} style={{ width: 100, height: 40, backgroundColor: "#000000" }} />
       </View>
     ))
+    // The native tree carries tabIndex as a custom prop; testId is not.
+    const byTabIndex = (index: number) =>
+      testRoot.renderer.findByType("div").find((el) => el.customProps?.tabIndex === index)!
 
     const isFocusedGreen = (name: string) => {
       const [r, g, b] = capture(name).rgb(50, 20)
@@ -180,12 +188,13 @@ describeNative("visual styles (#178)", () => {
     expect(isFocusedGreen("focus-idle")).toBe(false)
     if (isCI) return
 
-    const target = testRoot.renderer.findByType("div").find((el) => el.customProps?.testId === "focus-target")!
-    testRoot.renderer.focusElement(target.id)
+    testRoot.renderer.focusElement(byTabIndex(0).id)
     testRoot.renderer.flush()
     expect(isFocusedGreen("focus-active")).toBe(true)
 
-    testRoot.renderer.nativeSimulateClick(200, 200)
-    expect(isFocusedGreen("focus-blurred")).toBe(false)
+    // Clicking empty space does not blur in GPUI, so move focus instead.
+    testRoot.renderer.focusElement(byTabIndex(1).id)
+    testRoot.renderer.flush()
+    expect(isFocusedGreen("focus-moved")).toBe(false)
   })
 })
