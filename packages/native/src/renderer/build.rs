@@ -298,6 +298,12 @@ pub(crate) fn build_div(
         if let Some(ref active_style) = style.active {
             el = el.active(|refinement| apply_styles(refinement, active_style));
         }
+        if let Some(ref focus_style) = style.focus {
+            el = el.focus(|refinement| apply_styles(refinement, focus_style));
+        }
+        if let Some(ref focus_visible_style) = style.focus_visible {
+            el = el.focus_visible(|refinement| apply_styles(refinement, focus_visible_style));
+        }
         // Files dragged in from outside the app arrive as a GPUI drag of
         // `ExternalPaths`; GPUI applies this while one hovers the element.
         if let Some(ref drag_style) = style.file_drag_over {

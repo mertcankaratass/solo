@@ -814,7 +814,11 @@ impl SoloView {
                 || element.events.contains("keyDown")
                 || element.events.contains("keyUp")
                 || element.events.contains("focus")
-                || element.events.contains("blur"))
+                || element.events.contains("blur")
+                || element
+                    .style
+                    .as_ref()
+                    .is_some_and(|s| s.focus.is_some() || s.focus_visible.is_some()))
         };
         // Create handles for elements that need focus but don't have one yet.
         for (&id, element) in &tree.elements {
@@ -1139,5 +1143,63 @@ mod tests {
         view.clear_pending_close();
         assert!(view.remove_tab(9));
         assert!(!view.pending_close_complete());
+    }
+
+    #[gpui::test]
+    fn focus_style_allocates_focus_handle_and_renders(cx: &mut gpui::TestAppContext) {
+        use crate::StyleDesc;
+        use gpui::AppContext as _;
+
+        let tree = Arc::new(std::sync::Mutex::new(RetainedTree::new()));
+        {
+            let mut t = tree.lock().unwrap();
+            t.create_element(1, "div".to_string());
+            t.create_element(2, "div".to_string());
+            t.append_child(1, 2);
+            let style: StyleDesc = serde_json::from_str(
+                r##"{
+                    "width": 100,
+                    "height": 40,
+                    "backgroundColor": "#000000",
+                    "focus": { "backgroundColor": "#ff0000" },
+                    "focusVisible": { "borderWidth": 2, "borderColor": "#00ff00" }
+                }"##,
+            )
+            .unwrap();
+            t.set_style(2, style);
+            t.set_root(1);
+        }
+
+        let window = cx.add_window({
+            let tree = tree.clone();
+            move |_, _| {
+                SoloView::new(
+                    tree.clone(),
+                    None,
+                    "Focus Style Test".to_string(),
+                    Arc::new(parking_lot::Mutex::new(SelectionState::default())),
+                )
+            }
+        });
+        let view_entity = window.entity(cx).unwrap();
+        let any_window = gpui::AnyWindowHandle::from(window);
+
+        cx.update_window(any_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+        // Focus handle was created even without tabIndex or focus event listeners.
+        let handle = view_entity.read_with(cx, |view, _| view.focus_handles.get(&2).cloned());
+        let handle = handle.expect("element with focus/focusVisible style must get a FocusHandle");
+
+        cx.update_window(any_window, |_, window, cx| {
+            handle.focus(window, cx);
+            window.draw(cx).clear(cx);
+            assert!(handle.is_focused(window));
+        })
+        .unwrap();
+
+        crate::renderer::forget_window_state(any_window.window_id());
     }
 }
