@@ -2994,15 +2994,26 @@ impl SoloRenderer {
         });
 
         #[cfg(ui_thread)]
-        return self.query_window(
-            WindowTarget::from_arg(window_id)?,
-            Some("setting the fullscreen window state"),
-            move |_view, window, _cx| {
-                if window.is_fullscreen() != fullscreen {
-                    window.toggle_fullscreen();
-                }
-            },
-        );
+        {
+            let (response, receiver) = sync_channel(1);
+            self.send_ui_command(UiCommand::View(
+                WindowTarget::from_arg(window_id)?,
+                Box::new(move |_view, window, cx| {
+                    if window.is_fullscreen() != fullscreen {
+                        window.toggle_fullscreen();
+                    }
+                    // Windows toggles in a task on the UI thread, which runs
+                    // its tasks in order. Answering from the next task means
+                    // a read that follows sees the new state, and a second
+                    // call does not toggle back.
+                    cx.spawn(async move |_, _| {
+                        response.send(()).ok();
+                    })
+                    .detach();
+                }),
+            ))?;
+            return wait_ui(receiver, Some("setting the fullscreen window state"));
+        }
 
         #[cfg(all(not(target_os = "macos"), not(ui_thread)))]
         {
