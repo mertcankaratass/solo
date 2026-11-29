@@ -279,9 +279,13 @@ available to your own components too:
   after a left-button press on it, wherever the pointer goes, until the
   button is released. `Slider` uses it, so a drag keeps following the
   pointer outside the slider and the window.
-- A filled element (one with a background) blocks the pointer for the
-  elements behind it, its ancestors included, so a parent's `onClick` and
-  hover don't fire over a filled child. Give decorative fills
+- Each of `onClick`, `onMouseDown`, `onMouseUp` and `onMouseMove` goes to
+  the innermost element under the pointer that listens for it, so a button
+  inside a clickable row takes its own clicks and the row gets the rest,
+  over filled children too. Hover and active styles, `cursor`,
+  `onMouseEnter` and `onMouseLeave` apply to every element under the
+  pointer. A filled element blocks the pointer only for what it is painted
+  over outside its own subtree; give such an overlay
   `pointerEvents: "none"` to let the pointer through.
 
 **Motion.** The `motion` prop animates an element's style natively, every

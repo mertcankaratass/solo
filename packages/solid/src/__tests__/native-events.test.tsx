@@ -626,9 +626,9 @@ describeNative("events", () => {
       testRoot.renderer.nativeSimulateMouseUp!(30, 12)
       testRoot.renderer.nativeSimulateClick(10, 10)
 
-      // GPUI reports a click when the button comes up inside the element,
-      // so the injected drag ends in one too.
-      expect(received).toEqual(["down", "drag", "click", "up", "down", "click", "up"])
+      // A click follows the release when the button comes up inside the
+      // element, so the injected drag ends in one too.
+      expect(received).toEqual(["down", "drag", "up", "click", "down", "up", "click"])
     })
   })
 

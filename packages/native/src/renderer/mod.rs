@@ -43,6 +43,7 @@ mod tabs;
 mod decorations;
 mod styles;
 mod view;
+mod pointer;
 mod virtual_list;
 
 pub(crate) use batch::*;

@@ -141,21 +141,6 @@ const contains = (bounds: Bounds | undefined, event: EventPayload) =>
   (event.y ?? -1) >= bounds.y &&
   (event.y ?? -1) <= bounds.y + bounds.height
 
-/// Solo hit-tests the painted surface: a filled element blocks the pointer
-/// from everything behind it, its ancestors included. Decorative fills inside
-/// a control pass the pointer through, so the control itself gets it.
-const PASS_THROUGH: StyleDesc = { pointerEvents: "none" }
-
-/// A transparent layer over a control's content that takes pointer events
-/// without blocking them, so content that paints its own fill (a `Button`,
-/// say) still gets them too. Its parent must be `position: "relative"`.
-function pointerLayer(handlers: Record<string, unknown>): SoloSolidNode {
-  return h("div", {
-    ...handlers,
-    style: { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none" },
-  })
-}
-
 /// A floating surface that closes on Escape or a click outside it: a Popover
 /// or Dialog panel, or a Select list. Surfaces opened inside it report to it,
 /// so a click in one that reaches past its bounds is not outside it, and the
@@ -263,7 +248,6 @@ export function Checkbox(props: CheckboxProps): SoloSolidNode {
           borderWidth: 1,
           borderColor: props.checked ? p.accent : p.border,
           backgroundColor: props.checked ? p.accent : p.surface,
-          ...PASS_THROUGH,
         }
       },
       children: createComponent(Show, {
@@ -301,7 +285,6 @@ export function Switch(props: CheckboxProps): SoloSolidNode {
           borderWidth: 1,
           borderColor: props.checked ? p.accent : p.border,
           backgroundColor: props.checked ? p.accent : p.hover,
-          ...PASS_THROUGH,
         }
       },
       children: h("div", {
@@ -312,7 +295,6 @@ export function Switch(props: CheckboxProps): SoloSolidNode {
             height: 14,
             borderRadius: 7,
             backgroundColor: props.checked ? p.onAccent : p.muted,
-            ...PASS_THROUGH,
           }
         },
       }),
@@ -394,7 +376,6 @@ export function RadioGroup<T>(props: RadioGroupProps<T>): SoloSolidNode {
                   borderWidth: 1,
                   borderColor: selected() ? p.accent : p.border,
                   backgroundColor: p.surface,
-                  ...PASS_THROUGH,
                 }
               },
               children: createComponent(Show, {
@@ -404,7 +385,7 @@ export function RadioGroup<T>(props: RadioGroupProps<T>): SoloSolidNode {
                 children: () =>
                   h("div", {
                     get style(): StyleDesc {
-                      return { width: 8, height: 8, borderRadius: 4, backgroundColor: palette().accent, ...PASS_THROUGH }
+                      return { width: 8, height: 8, borderRadius: 4, backgroundColor: palette().accent }
                     },
                   }),
               }),
@@ -695,7 +676,6 @@ export function Slider(props: SliderProps): SoloSolidNode {
           height: 4,
           borderRadius: 2,
           backgroundColor: palette().hover,
-          ...PASS_THROUGH,
         }
       },
       children: [
@@ -709,7 +689,6 @@ export function Slider(props: SliderProps): SoloSolidNode {
               height: 4,
               borderRadius: 2,
               backgroundColor: palette().accent,
-              ...PASS_THROUGH,
             }
           },
         }),
@@ -729,7 +708,6 @@ export function Slider(props: SliderProps): SoloSolidNode {
               borderWidth: 2,
               borderColor: p.accent,
               backgroundColor: p.onAccent,
-              ...PASS_THROUGH,
             }
           },
         }),
@@ -774,12 +752,13 @@ export function Tooltip(props: TooltipProps): SoloSolidNode {
   onCleanup(cancel)
 
   return h("div", {
-    style: { display: "flex", position: "relative" },
+    style: { display: "flex" },
     onFocusIn: schedule,
     onFocusOut: hide,
+    onMouseEnter: schedule,
+    onMouseLeave: hide,
     children: [
       () => props.children,
-      pointerLayer({ onMouseEnter: schedule, onMouseLeave: hide }),
       createComponent(Show, {
         get when() {
           return visible()
@@ -861,18 +840,15 @@ export function Popover(props: PopoverProps): SoloSolidNode {
         get style(): StyleDesc {
           return {
             display: "flex",
-            position: "relative",
             borderRadius: 4,
             focusVisible: { backgroundColor: palette().hover },
           }
         },
         onLayout: (event: EventPayload) => setTrigger(boundsOf(event)),
-        // Keys here, clicks on the layer: a click listener here would also
-        // fire, and toggle twice, wherever the trigger paints no fill.
-        onKeyDown: (event: EventPayload) => {
-          if (event.key === "enter" || event.key === "space") toggleOpen()
-        },
-        children: [() => props.trigger, pointerLayer({ onClick: toggleOpen })],
+        // A focused element with a click listener gets a click on Space and
+        // Enter. A trigger that listens for clicks itself takes them.
+        onClick: toggleOpen,
+        children: () => props.trigger,
       }),
       createComponent(Show, {
         get when() {
