@@ -64,6 +64,7 @@ const NATIVE_EXPORTS = [
   "getThermalState",
   "hideApplication",
   "hideOtherApplications",
+  "measureText",
   "moveToTrash",
   "openExternalUrl",
   "openPath",
@@ -81,6 +82,8 @@ const NATIVE_EXPORTS = [
   "writeClipboardText",
   "writeCredentials",
 ]
+// `new Worker(new URL("./worker.ts", import.meta.url))`, the browser form.
+const WORKER_URL = /\bnew\s+(?:Shared)?Worker\s*\(\s*new\s+URL\s*\(/
 const BOOT_ID = "\0solo:boot"
 const APP_ID = "\0solo:app"
 // Replaced with the app entry's emitted path, whose extension (.js or .mjs)
@@ -178,10 +181,15 @@ export function solidUniversal(options: SolidUniversalOptions = {}): Plugin {
       // Without a binary found here, the loader's other sources still apply.
       nativeBinary = production && split ? macosNativeBinary() : undefined
       const define = appInfoDefine(resolve(config.root ?? process.cwd()))
-      if (!split) return { define }
+      // `?worker&inline` runs its bundle from a blob URL. The default classic
+      // format starts it by reading `self.location`, which Bun's Workers do
+      // not have; the module format uses `import.meta.url` instead.
+      const worker = config.worker?.format ? undefined : { format: "es" as const }
+      if (!split) return { define, worker }
       const name = basename(split, extname(split))
       return {
         define,
+        worker,
         build: {
           ssr: true,
           rollupOptions: { input: { [name]: BOOT_ID, [`${name}.app`]: APP_ID } },
@@ -250,6 +258,11 @@ export function solidUniversal(options: SolidUniversalOptions = {}): Plugin {
     },
     transform(code, id) {
       const [path] = id.split("?")
+      if (useNativeBridge && !path.includes("node_modules") && WORKER_URL.test(code)) {
+        // Vite bundles this form only for browsers: the app build keeps the
+        // URL but not the file, so a compiled app cannot find the Worker.
+        this.warn(`${path}: a Worker started from new URL(…, import.meta.url) is left out of the build; import it with "?worker&inline" instead`)
+      }
       if (!/\.[jt]sx$/.test(path) || path.includes("node_modules")) return
 
       const parserPlugins: ParserPlugin[] = ["jsx"]

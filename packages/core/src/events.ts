@@ -17,6 +17,8 @@ export const EVENT_PROPS = [
   // <data-grid> events
   ["onNeedRows", "needRows"],
   ["onColumnResize", "columnResize"],
+  ["onCellContextMenu", "cellContextMenu"],
+  ["onCellDoubleClick", "cellDoubleClick"],
   // <webview> events (macOS only)
   ["onLoad", "load"],
   ["onNavigation", "navigation"],

@@ -194,6 +194,10 @@ export interface DataGridElementProps extends SoloIntrinsicProps {
   onNeedRows?: (event: EventPayload) => void
   /** A column drag ended: column index `column` is now `width` pixels. */
   onColumnResize?: (event: EventPayload) => void
+  /** Cell (`row`, `column`) was right-clicked at `x`/`y`. */
+  onCellContextMenu?: (event: EventPayload) => void
+  /** Cell (`row`, `column`) was double-clicked at `x`/`y`. */
+  onCellDoubleClick?: (event: EventPayload) => void
 }
 
 /// One `<canvas>` draw command. Coordinates are element-local logical pixels;

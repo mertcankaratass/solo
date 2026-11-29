@@ -127,7 +127,11 @@ pub struct EventPayload {
     /// The selected cell ranges, primary last. Populated for: `<data-grid>`
     /// selectionChange.
     pub cell_ranges: Option<Vec<CellRangePayload>>,
-    /// The resized column's index. Populated for: `<data-grid>` columnResize.
+    /// The cell's row index. Populated for: `<data-grid>` cellContextMenu,
+    /// cellDoubleClick.
+    pub row: Option<f64>,
+    /// The column index. Populated for: `<data-grid>` columnResize,
+    /// cellContextMenu, cellDoubleClick.
     pub column: Option<f64>,
     /// The painted width in pixels. Populated for: `<data-grid>` columnResize,
     /// layout.
@@ -243,6 +247,7 @@ impl Default for EventPayload {
             range_end: None,
             focused_index: None,
             cell_ranges: None,
+            row: None,
             column: None,
             width: None,
             height: None,

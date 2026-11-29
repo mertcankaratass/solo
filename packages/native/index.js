@@ -590,6 +590,7 @@ module.exports.getScreens = nativeBinding.getScreens
 module.exports.getThermalState = nativeBinding.getThermalState
 module.exports.hideApplication = nativeBinding.hideApplication
 module.exports.hideOtherApplications = nativeBinding.hideOtherApplications
+module.exports.measureText = nativeBinding.measureText
 module.exports.moveToTrash = nativeBinding.moveToTrash
 module.exports.openExternalUrl = nativeBinding.openExternalUrl
 module.exports.openPath = nativeBinding.openPath

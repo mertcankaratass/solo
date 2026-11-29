@@ -14,6 +14,7 @@ export {
   getThermalState,
   hideApplication,
   hideOtherApplications,
+  measureText,
   moveToTrash,
   openExternalUrl,
   openPath,

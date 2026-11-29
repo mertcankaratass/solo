@@ -413,6 +413,8 @@ struct Emits {
     selection_change: bool,
     column_resize: bool,
     scroll_change: bool,
+    cell_context_menu: bool,
+    cell_double_click: bool,
 }
 
 struct GridState {
@@ -783,6 +785,25 @@ impl GridState {
         })
     }
 
+    /// The body cell at grid point (`x`, `y`): `None` over the header, a
+    /// scrollbar, or the empty space past the last row or column.
+    fn cell_under(&self, x: f64, y: f64) -> Option<CellPos> {
+        let (width, height) = self.size()?;
+        let ((bar_x, _), (bar_y, _)) = self.scrollbar_tracks(width, height);
+        if self.vertical_thumb(width, height).is_some() && x >= bar_x
+            || self.horizontal_thumb(width, height).is_some() && y >= bar_y
+        {
+            return None;
+        }
+        let body_y = y - self.header_height();
+        if body_y < 0.0 {
+            return None;
+        }
+        let row = ((body_y + self.scroll.1) / self.row_height).floor() as usize;
+        let column = self.layout.at(x, self.scroll.0)?;
+        (row < self.row_count).then_some(CellPos { row, column })
+    }
+
     /// Where the scrollbars' tracks are, in grid coordinates:
     /// (vertical x, horizontal y), and their lengths.
     fn scrollbar_tracks(&self, width: f64, height: f64) -> ((f64, f64), (f64, f64)) {
@@ -864,6 +885,43 @@ impl GridState {
         };
         self.press(cell, cell, event.modifiers.shift, crate::secondary_held(event.modifiers));
         self.drag = Some(Drag::Select { header: false });
+        if event.click_count == 2 && self.emits.cell_double_click && self.cell_under(x, y) == Some(cell) {
+            self.emit_cell_event("cellDoubleClick", cell, event);
+        }
+    }
+
+    /// A right press on a cell: select it unless it is already selected, so
+    /// a menu acts on what the user pointed at, and report it. False when
+    /// the press is not over a cell or nothing listens.
+    fn context_menu(&mut self, event: &MouseDownEvent) -> bool {
+        let Some(bounds) = self.bounds else {
+            return false;
+        };
+        let x = f64::from(f32::from(event.position.x - bounds.origin.x));
+        let y = f64::from(f32::from(event.position.y - bounds.origin.y));
+        let Some(cell) = self.cell_under(x, y).filter(|_| self.emits.cell_context_menu) else {
+            return false;
+        };
+        if !self.selection.iter().any(|range| range.contains(cell.row, cell.column)) {
+            self.selection = vec![CellRange::at(cell)];
+        }
+        self.emit_cell_event("cellContextMenu", cell, event);
+        true
+    }
+
+    fn emit_cell_event(&self, event_type: &str, cell: CellPos, event: &MouseDownEvent) {
+        emit_event_full(&self.callback, self.id, event_type, |payload| {
+            payload.row = Some(cell.row as f64);
+            payload.column = Some(cell.column as f64);
+            payload.x = Some(f64::from(f32::from(event.position.x)));
+            payload.y = Some(f64::from(f32::from(event.position.y)));
+            payload.button = Some(match event.button {
+                MouseButton::Right => 2,
+                MouseButton::Middle => 1,
+                _ => 0,
+            });
+            payload.click_count = Some(event.click_count as u32);
+        });
     }
 
     /// Select from a press: `anchor`..`head` alone, as a new range (`add`),
@@ -1384,17 +1442,19 @@ impl Element for GridBody {
         let grid = hitboxes.grid.clone();
         let state = self.state.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != gpui::DispatchPhase::Bubble
-                || event.button != MouseButton::Left
-                || !grid.is_hovered(window)
-            {
+            if phase != gpui::DispatchPhase::Bubble || !grid.is_hovered(window) {
                 return;
             }
             let mut state = state.borrow_mut();
+            match event.button {
+                MouseButton::Left => state.mouse_down(event),
+                // A right press elsewhere stays with the grid's ancestors.
+                MouseButton::Right if state.context_menu(event) => {}
+                _ => return,
+            }
             if let Some(focus) = &state.focus {
                 window.focus(focus, cx);
             }
-            state.mouse_down(event);
             window.refresh();
             cx.stop_propagation();
         });
@@ -1459,6 +1519,8 @@ impl DataGridElement {
             selection_change: events.contains("selectionChange"),
             column_resize: events.contains("columnResize"),
             scroll_change: events.contains("scrollChange"),
+            cell_context_menu: events.contains("cellContextMenu"),
+            cell_double_click: events.contains("cellDoubleClick"),
         };
         // The view's handle when it made one for this element's listeners.
         let focus = match (focus, &state.focus) {
@@ -1556,7 +1618,14 @@ impl CustomElement for DataGridElement {
     }
 
     fn supported_events(&self) -> &[&str] {
-        &["needRows", "selectionChange", "columnResize", "scrollChange"]
+        &[
+            "needRows",
+            "selectionChange",
+            "columnResize",
+            "scrollChange",
+            "cellContextMenu",
+            "cellDoubleClick",
+        ]
     }
 
     fn destroy(&mut self) {
@@ -1813,5 +1882,84 @@ mod tests {
         );
         // Unsized, the move waits to be revealed.
         assert_eq!(state.reveal, Some(CellPos { row: 1, column: 4 }));
+    }
+}
+#[cfg(test)]
+mod cell_event_tests {
+    use super::*;
+    use crate::element_tree::EventPayload;
+    use std::sync::{Arc, Mutex};
+
+    /// A 300 × 200 grid at the window origin: columns a, b, c of 100 px,
+    /// 20 px rows, a 20 px header, and five rows, so nothing scrolls.
+    fn grid() -> (GridState, Arc<Mutex<Vec<EventPayload>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let mut state = GridState::new(7);
+        state.callback = Some(Arc::new(move |payload| sink.lock().unwrap().push(payload)));
+        state.emits.cell_context_menu = true;
+        state.emits.cell_double_click = true;
+        let columns = ["a", "b", "c"]
+            .map(|key| ColumnDef::from_json(&serde_json::json!({ "key": key, "width": 100 })));
+        state.set_columns(columns.to_vec());
+        state.row_count = 5;
+        state.row_height = 20.0;
+        state.bounds = Some(Bounds::new(point(px(0.0), px(0.0)), size(px(300.0), px(200.0))));
+        (state, events)
+    }
+
+    fn press(button: MouseButton, click_count: usize, x: f32, y: f32) -> MouseDownEvent {
+        MouseDownEvent {
+            button,
+            position: point(px(x), px(y)),
+            modifiers: gpui::Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        }
+    }
+
+    fn cells(events: &Mutex<Vec<EventPayload>>) -> Vec<(String, f64, f64)> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| (e.event_type.clone(), e.row.unwrap(), e.column.unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_double_click_on_a_cell_reports_it() {
+        let (mut state, events) = grid();
+        state.mouse_down(&press(MouseButton::Left, 1, 150.0, 50.0));
+        state.mouse_down(&press(MouseButton::Left, 2, 150.0, 50.0));
+        // Over the header, and below the last row.
+        state.mouse_down(&press(MouseButton::Left, 2, 150.0, 10.0));
+        state.mouse_down(&press(MouseButton::Left, 2, 150.0, 150.0));
+        assert_eq!(cells(&events), [("cellDoubleClick".into(), 1.0, 1.0)]);
+        let event = &events.lock().unwrap()[0];
+        assert_eq!((event.x, event.y, event.button), (Some(150.0), Some(50.0), Some(0)));
+    }
+
+    #[test]
+    fn a_right_press_selects_the_cell_unless_it_is_selected() {
+        let (mut state, events) = grid();
+        state.selection = vec![CellRange { anchor: CellPos { row: 0, column: 0 }, head: CellPos { row: 2, column: 1 } }];
+        // Inside the selection: it stays.
+        assert!(state.context_menu(&press(MouseButton::Right, 1, 150.0, 30.0)));
+        assert_eq!(state.selection.len(), 1);
+        assert_eq!(state.selection[0].head, CellPos { row: 2, column: 1 });
+        // Outside it: the cell alone.
+        assert!(state.context_menu(&press(MouseButton::Right, 1, 250.0, 90.0)));
+        assert_eq!(state.selection, vec![CellRange::at(CellPos { row: 3, column: 2 })]);
+        // Not over a cell, or nobody listening: nothing happens.
+        assert!(!state.context_menu(&press(MouseButton::Right, 1, 250.0, 10.0)));
+        assert!(!state.context_menu(&press(MouseButton::Right, 1, 250.0, 190.0)));
+        state.emits.cell_context_menu = false;
+        assert!(!state.context_menu(&press(MouseButton::Right, 1, 50.0, 30.0)));
+        assert_eq!(
+            cells(&events),
+            [("cellContextMenu".into(), 0.0, 1.0), ("cellContextMenu".into(), 3.0, 2.0)]
+        );
+        assert_eq!(events.lock().unwrap()[0].button, Some(2));
     }
 }

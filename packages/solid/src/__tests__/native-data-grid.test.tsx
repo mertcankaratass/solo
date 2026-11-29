@@ -6,7 +6,7 @@ import path from "path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { createSolidNativeTestRoot, hasNativeTestRenderer } from "../testing.js"
 import { DataGrid, View } from "../components.js"
-import type { CellRange, DataGridColumn, DataGridController } from "../data-grid.js"
+import type { CellRange, DataGridCellEvent, DataGridColumn, DataGridController } from "../data-grid.js"
 import type { TextareaController } from "../textarea.js"
 import { expectScreenshotsDiffer, SHOTS_DIR } from "./test-utils.js"
 
@@ -49,6 +49,7 @@ describeNative("DataGrid", () => {
     const needs: { start: number; end: number }[] = []
     const selections: CellRange[][] = []
     const resizes: { column: number; key: string; width: number }[] = []
+    const menus: DataGridCellEvent[] = []
     let grid!: DataGridController
     let editor: TextareaController | undefined
     t.render(() => (
@@ -67,6 +68,7 @@ describeNative("DataGrid", () => {
           }}
           onSelectionChange={(event) => selections.push(event.ranges)}
           onColumnResize={(event) => resizes.push(event)}
+          onCellContextMenu={(event) => menus.push(event)}
         />
         {options.withEditor ? (
           <textarea ref={(c: TextareaController) => (editor = c)} style={{ width: 600, height: 80 }} />
@@ -74,7 +76,7 @@ describeNative("DataGrid", () => {
       </View>
     ))
     t.getPaintedText()
-    return { t, grid, needs, selections, resizes, editor: () => editor! }
+    return { t, grid, needs, selections, resizes, menus, editor: () => editor! }
   }
 
   it("paints the header and only the cells in view", () => {
@@ -187,6 +189,32 @@ describeNative("DataGrid", () => {
     // c2 now starts at 230, so a click at 200 lands in c1.
     t.nativeSimulateClick(200, cellCenter(0, 1)[1])
     expect(grid.getSelection()).toEqual([{ anchor: { row: 0, column: 1 }, head: { row: 0, column: 1 } }])
+  })
+
+  it("reports a right click on a cell, and selects it unless it is selected", () => {
+    const { t, grid, menus } = mount()
+    const elementId = t.findByType("data-grid")[0]!.id
+    const [x, y] = cellCenter(2, 3)
+    t.nativeSimulateMouseDown(x, y, 2)
+    t.nativeSimulateMouseUp(x, y, 2)
+    t.getPaintedText()
+    expect(menus).toEqual([{ row: 2, column: 3, key: "c3", elementId, x, y }])
+    expect(grid.getSelection()).toEqual([{ anchor: { row: 2, column: 3 }, head: { row: 2, column: 3 } }])
+
+    // Inside a selection, the selection stays for the menu to act on.
+    grid.setSelection([{ anchor: { row: 1, column: 1 }, head: { row: 4, column: 4 } }])
+    const [insideX, insideY] = cellCenter(3, 2)
+    t.nativeSimulateMouseDown(insideX, insideY, 2)
+    t.nativeSimulateMouseUp(insideX, insideY, 2)
+    t.getPaintedText()
+    expect(menus.at(-1)).toMatchObject({ row: 3, column: 2, key: "c2" })
+    expect(grid.getSelection()).toEqual([{ anchor: { row: 1, column: 1 }, head: { row: 4, column: 4 } }])
+
+    // The header is not a cell.
+    t.nativeSimulateMouseDown(230, 12, 2)
+    t.nativeSimulateMouseUp(230, 12, 2)
+    t.getPaintedText()
+    expect(menus).toHaveLength(2)
   })
 
   it("scrolls with the wheel and reports it", () => {

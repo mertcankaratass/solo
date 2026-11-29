@@ -11,7 +11,7 @@ import type { Accessor } from "solid-js"
 import { createComponent, universal } from "./runtime.js"
 import type { SoloSolidNode } from "./runtime.js"
 import type { ScrollController } from "./scroll.js"
-import type { CellRange, DataGridColumn, DataGridController } from "./data-grid.js"
+import type { CellRange, DataGridCellEvent, DataGridColumn, DataGridController } from "./data-grid.js"
 
 export interface ViewProps {
   style?: StyleDesc
@@ -316,6 +316,14 @@ export interface DataGridProps {
   /** The user finished dragging column `column` (an index) to `width` pixels. */
   onColumnResize?: (event: { column: number; key: string; width: number }) => void
   /**
+   * A cell was right-clicked. The grid first selects it, unless it is
+   * already selected, so a menu acts on the selection. Pass the event to a
+   * context menu's `show()` to open it at the pointer.
+   */
+  onCellContextMenu?: (event: DataGridCellEvent) => void
+  /** A cell was double-clicked; it is selected by then. */
+  onCellDoubleClick?: (event: DataGridCellEvent) => void
+  /**
    * Where the body is scrolled to changed, or how far it can scroll:
    * `scrollX`/`scrollY` and `maxScrollX`/`maxScrollY` in pixels. At most one
    * per frame.
@@ -339,8 +347,9 @@ export interface DataGridProps {
  * macOS) adds a range. Arrow keys, Page Up/Down and Home/End move the
  * selection, with Shift to extend it, and Cmd/Ctrl+C copies the selected
  * cells of loaded rows as tab-separated text. Dragging a header edge
- * resizes its column. Editing, sorting and variable row heights are not
- * supported.
+ * resizes its column. A right click or double click on a cell reports it
+ * through `onCellContextMenu` or `onCellDoubleClick`. Editing, sorting and
+ * variable row heights are not supported.
  */
 export function DataGrid(props: DataGridProps): SoloSolidNode {
   const el = universal.createElement("data-grid")
@@ -394,6 +403,12 @@ export function DataGrid(props: DataGridProps): SoloSolidNode {
         handler({ column, key: props.columns[column]?.key ?? "", width: event.width ?? 0 })
       })
     },
+    get onCellContextMenu() {
+      return cellHandler(props.onCellContextMenu)
+    },
+    get onCellDoubleClick() {
+      return cellHandler(props.onCellDoubleClick)
+    },
     get onScrollChange() {
       return props.onScrollChange
     },
@@ -401,5 +416,18 @@ export function DataGrid(props: DataGridProps): SoloSolidNode {
       return props.onLayout
     },
   })
+  function cellHandler(handler: ((event: DataGridCellEvent) => void) | undefined) {
+    return handler && ((event: EventPayload) => {
+      const column = event.column ?? 0
+      handler({
+        row: event.row ?? 0,
+        column,
+        key: props.columns[column]?.key ?? "",
+        elementId: event.elementId,
+        x: event.x ?? 0,
+        y: event.y ?? 0,
+      })
+    })
+  }
   return el
 }

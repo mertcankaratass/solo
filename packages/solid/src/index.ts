@@ -29,6 +29,8 @@ export type { CredentialEntry } from "./credentials.js"
 export { appInfo, appPaths, ensureDir } from "./app.js"
 export type { AppInfo, AppPaths } from "./app.js"
 export { getScreens, onScreensChanged } from "./screens.js"
+export { measureText } from "./measure-text.js"
+export type { TextFont } from "./measure-text.js"
 export type { Screen, ScreenRect } from "./screens.js"
 export {
   beep,
@@ -69,7 +71,7 @@ export type {
   SliderProps,
   TooltipProps,
 } from "./controls.js"
-export type { CellPosition, CellRange, DataGridColumn, DataGridController } from "./data-grid.js"
+export type { CellPosition, CellRange, DataGridCellEvent, DataGridColumn, DataGridController } from "./data-grid.js"
 export type { CanvasCommand, CanvasProps } from "./jsx-runtime.js"
 export {
   resetIdCounter,

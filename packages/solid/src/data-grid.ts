@@ -23,6 +23,18 @@ export interface CellPosition {
 }
 
 /**
+ * A cell the user right-clicked or double-clicked. `key` is its column's
+ * key; `x` and `y` are the pointer in window coordinates. It is a valid
+ * `createContextMenu(...).show()` anchor, so a menu opens at the pointer.
+ */
+export interface DataGridCellEvent extends CellPosition {
+  key: string
+  elementId: number
+  x: number
+  y: number
+}
+
+/**
  * A rectangle of cells from `anchor`, where the selection started, to
  * `head`, the corner a shift-move moves. Both are included.
  */

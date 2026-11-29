@@ -813,6 +813,7 @@ pub fn run_main_loop() -> Result<()> {
     application.run(move |cx| {
         init_key_bindings(cx);
         crate::custom_elements::input::init(cx);
+        crate::text::measure::init(cx);
         MAIN_APP.with(|app| *app.borrow_mut() = Some(cx.to_async()));
         crate::screens::observe(cx);
         crate::application::observe(cx);
@@ -2460,6 +2461,7 @@ impl SoloRenderer {
                     gpui::Application::with_platform(platform).run(move |cx| {
                         init_key_bindings(cx);
                         crate::custom_elements::input::init(cx);
+                        crate::text::measure::init(cx);
                         // Element-0 keyboard-layout events; see application.rs.
                         crate::application::observe(cx);
                         crate::screens::observe(cx);

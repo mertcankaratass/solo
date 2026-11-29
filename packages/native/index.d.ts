@@ -778,7 +778,15 @@ export interface EventPayload {
    * selectionChange.
    */
   cellRanges?: Array<CellRangePayload>
-  /** The resized column's index. Populated for: `<data-grid>` columnResize. */
+  /**
+   * The cell's row index. Populated for: `<data-grid>` cellContextMenu,
+   * cellDoubleClick.
+   */
+  row?: number
+  /**
+   * The column index. Populated for: `<data-grid>` columnResize,
+   * cellContextMenu, cellDoubleClick.
+   */
   column?: number
   /**
    * The painted width in pixels. Populated for: `<data-grid>` columnResize,
@@ -851,6 +859,12 @@ export interface KeyboardLayout {
   /** Name to show, such as `U.S.`. */
   name: string
 }
+
+/**
+ * The width of each string in `texts`, in logical pixels, painted on one
+ * line in `font`. A string with newlines measures its widest line.
+ */
+export declare function measureText(texts: Array<string>, font?: TextFont | undefined | null): Array<number>
 
 export interface MenuBarOptions {
   /**
@@ -995,6 +1009,18 @@ export interface TextEditPayload {
   start: number
   end: number
   text: string
+}
+
+/**
+ * The font to measure in, with the same meaning as the style properties.
+ * A missing field takes GPUI's default, as a `<text>` without that style.
+ */
+export interface TextFont {
+  fontFamily?: string
+  fontSize?: number
+  fontWeight?: number | string
+  /** `"italic"` or `"normal"`. */
+  fontStyle?: string
 }
 
 /**

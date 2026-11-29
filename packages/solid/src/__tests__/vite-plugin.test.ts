@@ -73,6 +73,35 @@ describe("solidUniversal worker-mode split", () => {
   })
 })
 
+describe("solidUniversal Workers", () => {
+  const env = { command: "build", mode: "production" } as const
+  type WorkerConfig = { worker?: { format?: string } }
+
+  it("bundles Workers as modules, which run from a blob URL under Bun", () => {
+    const plugin = solidUniversal()
+    const result = (plugin.config as (config: object, e: typeof env) => WorkerConfig)({}, env)
+    expect(result.worker).toEqual({ format: "es" })
+  })
+
+  it("keeps a Worker format the app chose", () => {
+    const plugin = solidUniversal()
+    const result = (plugin.config as (config: object, e: typeof env) => WorkerConfig)({ worker: { format: "iife" } }, env)
+    expect(result.worker).toBeUndefined()
+  })
+
+  it("warns about a Worker the build leaves out", () => {
+    const warnings: string[] = []
+    const plugin = solidUniversal()
+    ;(plugin.config as ConfigHook)({}, env)
+    const transform = plugin.transform as unknown as (this: object, code: string, id: string) => unknown
+    const context = { warn: (message: string) => warnings.push(message) }
+    transform.call(context, `new Worker(new URL("./db.ts", import.meta.url))`, "/app/src/db-client.ts")
+    transform.call(context, `import Db from "./db.ts?worker&inline"; new Db()`, "/app/src/db-client.ts")
+    transform.call(context, `new Worker(new URL("./x.js", import.meta.url))`, "/app/node_modules/lib/index.js")
+    expect(warnings).toEqual([expect.stringContaining('/app/src/db-client.ts: a Worker started from new URL')])
+  })
+})
+
 describe("solidUniversal app info", () => {
   type Define = { define: Record<string, string> }
   const injected = (root: string, env = { command: "build", mode: "production" }) => {

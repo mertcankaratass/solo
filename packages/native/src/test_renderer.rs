@@ -453,6 +453,7 @@ impl TestSoloRenderer {
         cx.update(|cx| {
             crate::renderer::init_key_bindings(cx);
             crate::custom_elements::input::init(cx);
+            crate::text::measure::init(cx);
             // Offscreen windows would still show a real NSAlert sheet.
             cx.set_prompt_builder(move |level, message, detail, buttons, handle, window, cx| {
                 let view = cx.new(|cx| TestAlert {

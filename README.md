@@ -163,8 +163,11 @@ The header row and `frozenColumns` stay in place. Rows not loaded yet paint
 as placeholders. Cells are strings or `null`, which paints as NULL. Users
 can select cells by click, drag, Shift and Cmd/Ctrl-click, or with the
 arrow keys. Cmd/Ctrl+C copies the selected cells as tab-separated text, and
-dragging a header edge resizes a column. A `theme` prop sets its colours
-and font. The `ref` is a
+dragging a header edge resizes a column. `onCellContextMenu` and
+`onCellDoubleClick` report the cell's row, column key and window position,
+which `createContextMenu().show()` takes as its anchor; a right click
+selects the cell first unless it is already selected. A `theme` prop sets
+its colours and font. The `ref` is a
 `ScrollController` whose `scrollToItem` takes a row, plus `setRows`,
 `clearRows`, `getSelection` and `setSelection`. On an M1 MacBook Pro,
 a 40-column grid scrolling at 3,000 px/s takes about 4 ms per frame (p95);
@@ -368,6 +371,16 @@ first painted frame and whenever the bounds change, at most once per frame,
 and works in release builds without automation enabled. Reacting to `onLayout`
 by changing layout takes effect on the following frame.
 
+**Text measurement.** `measureText(texts, font)` returns how wide each
+string paints on one line, in pixels, shaped by the same text system as
+`<text>` and `DataGrid`. It needs no frame, so a column can be sized to its
+content before it paints:
+
+```ts
+const widths = measureText(values, { fontSize: 13 })
+const width = Math.ceil(Math.max(...widths)) + 16
+```
+
 **Syntax highlighting.** Tree-sitter highlighting for `code`, `diff` and
 markdown code blocks is opt-in: build `@solo/native` with a `syntax-*`
 feature (`syntax-all` adds every grammar, about 8 MB). Without one, code
@@ -439,6 +452,18 @@ Both files must be entrypoints, because Bun embeds a Worker only when it is
 listed. The native addon is embedded in the executable.
 [`examples/tasks/package.mts`](examples/tasks/package.mts) goes further and
 produces a signed `.app` and a `.dmg`.
+
+An app can start Workers of its own. Import the Worker's module with
+`?worker&inline` so Vite bundles it into the app (add
+`/// <reference types="vite/client" />` for its type):
+
+```ts
+import Parser from "./parser.ts?worker&inline"
+const parser = new Parser()
+```
+
+`new Worker(new URL("./parser.ts", import.meta.url))` is not bundled and
+fails in the compiled executable; the build warns about it.
 
 For the smallest app:
 
