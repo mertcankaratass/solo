@@ -31,6 +31,21 @@ pub struct RetainedElement {
     pub subtree_revision: u64,
     /// Stable locator id from the Solid `testId` prop.
     pub test_id: Option<String>,
+    /// Removed and destroyed by JS, but still painting its motion `exit`.
+    /// The view destroys it when the exit ends (`finish_exit`).
+    pub exiting: bool,
+    /// Where `remove_child` took the element from, so a destroy can put it
+    /// back there to play its exit. Cleared when it is inserted again.
+    removed_from: Option<RemovedFrom>,
+}
+
+#[derive(Clone, Copy)]
+struct RemovedFrom {
+    parent: u64,
+    index: usize,
+    /// The sibling after it, a steadier anchor than `index` when other
+    /// children move.
+    next: Option<u64>,
 }
 
 impl RetainedElement {
@@ -48,6 +63,8 @@ impl RetainedElement {
             subtree_revision: revision,
             test_id: None,
             custom_props: HashMap::new(),
+            exiting: false,
+            removed_from: None,
         }
     }
 }
@@ -234,7 +251,14 @@ impl RetainedTree {
 
     /// Recursively destroy an element and all its children.
     /// Returns all destroyed IDs so the caller can clean up JS-side state.
+    ///
+    /// An element removed from a `div` whose `motion` has an `exit` is put
+    /// back where it was instead, inert, to play the exit; its IDs are still
+    /// returned, since JS is done with them.
     pub fn destroy_element(&mut self, id: u64) -> Vec<u64> {
+        if let Some(ids) = self.begin_exit(id) {
+            return ids;
+        }
         let mut destroyed = Vec::new();
         self.generation += 1;
         let top = self.top_ancestor(id);
@@ -249,6 +273,68 @@ impl RetainedTree {
         }
         self.window_roots.retain(|root| *root != id);
         destroyed
+    }
+
+    /// Put a removed element with a motion `exit` back in its old place as an
+    /// exiting element. None when it does not qualify for an exit.
+    fn begin_exit(&mut self, id: u64) -> Option<Vec<u64>> {
+        let element = self.elements.get(&id)?;
+        let from = element.removed_from?;
+        let has_exit = element
+            .custom_props
+            .get("motion")
+            .and_then(|motion| motion.get("exit"))
+            .is_some_and(|exit| !exit.is_null());
+        if element.parent.is_some() || element.exiting || !has_exit {
+            return None;
+        }
+        // Virtual lists and custom elements map children to their own rows
+        // and slots; only a plain container can hold an extra child.
+        let parent = self.elements.get_mut(&from.parent).filter(|p| p.element_type == "div")?;
+        let index = from
+            .next
+            .and_then(|next| parent.children.iter().position(|child| *child == next))
+            .unwrap_or(from.index.min(parent.children.len()));
+        parent.children.insert(index, id);
+
+        let ids = self.subtree_ids(id);
+        for child in &ids {
+            if let Some(element) = self.elements.get_mut(child) {
+                // Inert: no listeners, no focus, no drag.
+                element.events.clear();
+                element.auto_focus = false;
+                for key in ["tabIndex", "trapFocus", "draggable"] {
+                    element.custom_props.remove(key);
+                }
+            }
+        }
+        if let Some(element) = self.elements.get_mut(&id) {
+            element.parent = Some(from.parent);
+            element.exiting = true;
+            element.removed_from = None;
+        }
+        self.mark_changed(id);
+        #[cfg(target_os = "macos")]
+        crate::context_menu::cancel_destroyed(&ids);
+        #[cfg(all(not(target_os = "macos"), ui_thread))]
+        crate::context_menu_gpui::cancel_destroyed(&ids);
+        Some(ids)
+    }
+
+    /// Destroy an exiting element whose exit has ended. Returns whether it
+    /// was still there to destroy.
+    pub fn finish_exit(&mut self, id: u64) -> bool {
+        if !self.elements.get(&id).is_some_and(|e| e.exiting) {
+            return false;
+        }
+        if let Some(parent) = self.detach(id) {
+            self.mark_changed(parent);
+        }
+        if let Some(element) = self.elements.get_mut(&id) {
+            element.parent = None;
+        }
+        self.destroy_element(id);
+        true
     }
 
     fn destroy_element_recursive(&mut self, id: u64, destroyed: &mut Vec<u64>) {
@@ -266,6 +352,7 @@ impl RetainedTree {
         // Set new parent
         if let Some(child) = self.elements.get_mut(&child_id) {
             child.parent = Some(parent_id);
+            child.removed_from = None;
         }
         // Add to new parent's children
         if let Some(parent) = self.elements.get_mut(&parent_id) {
@@ -278,11 +365,20 @@ impl RetainedTree {
     }
 
     pub fn remove_child(&mut self, parent_id: u64, child_id: u64) {
+        let mut removed_from = None;
         if let Some(parent) = self.elements.get_mut(&parent_id) {
-            remove_id(&mut parent.children, child_id);
+            if let Some(index) = parent.children.iter().rposition(|child| *child == child_id) {
+                parent.children.remove(index);
+                removed_from = Some(RemovedFrom {
+                    parent: parent_id,
+                    index,
+                    next: parent.children.get(index).copied(),
+                });
+            }
         }
         if let Some(child) = self.elements.get_mut(&child_id) {
             child.parent = None;
+            child.removed_from = removed_from;
         }
         self.mark_changed(parent_id);
     }
@@ -302,6 +398,7 @@ impl RetainedTree {
         // Set new parent
         if let Some(child) = self.elements.get_mut(&child_id) {
             child.parent = Some(parent_id);
+            child.removed_from = None;
         }
         // Insert before the target
         if let Some(parent) = self.elements.get_mut(&parent_id) {
@@ -552,5 +649,90 @@ mod tests {
         assert!(tree.add_window_root(3).is_ok());
         assert!(tree.add_window_root(3).is_err());
         assert_eq!(tree.window_roots, vec![3]);
+    }
+
+    /// A root div 1 with rows 2, 3, 4; row 3 has a child 5 and an exit.
+    fn list_with_exit() -> RetainedTree {
+        let mut tree = RetainedTree::new();
+        for id in 1..=5 {
+            tree.create_element(id, "div".into());
+        }
+        tree.set_root(1);
+        for id in 2..=4 {
+            tree.append_child(1, id);
+        }
+        tree.append_child(3, 5);
+        tree.set_custom_prop(
+            3,
+            "motion".into(),
+            serde_json::json!({ "animate": { "opacity": 1 }, "exit": { "opacity": 0 } }),
+        );
+        tree.set_custom_prop(3, "tabIndex".into(), serde_json::json!(0));
+        tree.set_event_listener(5, "click".into(), true);
+        tree
+    }
+
+    #[test]
+    fn a_removed_element_with_an_exit_stays_in_place_until_its_exit_ends() {
+        let mut tree = list_with_exit();
+        tree.remove_child(1, 3);
+        let mut destroyed = tree.destroy_element(3);
+        destroyed.sort();
+
+        // JS gets the IDs back; the tree keeps the subtree, inert, in place.
+        assert_eq!(destroyed, vec![3, 5]);
+        assert_eq!(tree.elements[&1].children, vec![2, 3, 4]);
+        assert!(tree.elements[&3].exiting);
+        assert_eq!(tree.elements[&3].parent, Some(1));
+        assert!(tree.get_custom_prop(3, "tabIndex").is_none());
+        assert!(tree.elements[&5].events.is_empty());
+
+        assert!(tree.finish_exit(3));
+        assert_eq!(tree.elements[&1].children, vec![2, 4]);
+        assert!(!tree.elements.contains_key(&3));
+        assert!(!tree.elements.contains_key(&5));
+        assert!(!tree.finish_exit(3));
+    }
+
+    #[test]
+    fn an_exit_goes_back_before_the_sibling_that_followed_it() {
+        let mut tree = list_with_exit();
+        tree.remove_child(1, 3);
+        // Same batch: row 2 moves to the end.
+        tree.append_child(1, 2);
+        tree.destroy_element(3);
+        assert_eq!(tree.elements[&1].children, vec![3, 4, 2]);
+    }
+
+    #[test]
+    fn a_moved_or_unqualified_element_is_destroyed_at_once() {
+        // Removed and re-inserted in the same batch: a keyed move, no exit.
+        let mut tree = list_with_exit();
+        tree.remove_child(1, 3);
+        tree.insert_before(1, 3, 2);
+        assert!(tree.elements[&3].removed_from.is_none());
+        assert_eq!(tree.elements[&1].children, vec![3, 2, 4]);
+
+        // Destroyed without having been removed from a parent.
+        let mut tree = list_with_exit();
+        tree.detach(3);
+        tree.elements.get_mut(&3).unwrap().parent = None;
+        tree.destroy_element(3);
+        assert!(!tree.elements.contains_key(&3));
+
+        // A parent that maps its children itself cannot hold an extra one.
+        let mut tree = list_with_exit();
+        tree.elements.get_mut(&1).unwrap().element_type = "virtual-list".into();
+        tree.remove_child(1, 3);
+        tree.destroy_element(3);
+        assert!(!tree.elements.contains_key(&3));
+        assert_eq!(tree.elements[&1].children, vec![2, 4]);
+
+        // No exit in the motion.
+        let mut tree = list_with_exit();
+        tree.set_custom_prop(3, "motion".into(), serde_json::json!({ "animate": { "opacity": 1 } }));
+        tree.remove_child(1, 3);
+        tree.destroy_element(3);
+        assert!(!tree.elements.contains_key(&3));
     }
 }

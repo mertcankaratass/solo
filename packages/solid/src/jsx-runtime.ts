@@ -7,7 +7,7 @@
 /// protocol accepts style objects, event handlers and custom props.
 
 import type { Element as SolidElement } from "solid-js"
-import type { StyleDesc } from "@solo/core"
+import type { MotionProps, StyleDesc } from "@solo/core"
 import type { EventPayload } from "@solo/native"
 import type {
   WebviewController,
@@ -116,6 +116,11 @@ export interface SoloIntrinsicProps {
    */
   onRangeChange?: (event: EventPayload) => void
   testId?: string
+  /**
+   * Animate the element's style natively, every frame, without re-running
+   * JavaScript: from `initial` to `animate`, and to `exit` when it is removed.
+   */
+  motion?: MotionProps
   /**
    * `<div>`: dragging it moves the window, and a double-click zooms or
    * minimizes it as the user's macOS setting says. For app-drawn titlebars.

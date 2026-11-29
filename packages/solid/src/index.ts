@@ -78,7 +78,15 @@ export {
   getSoloRenderer,
 } from "./runtime.js"
 export type { SoloSolidNode } from "./runtime.js"
-export type { BoxShadowDesc, SoloTheme, StyleDesc } from "@solo/core"
+export type {
+  BoxShadowDesc,
+  MotionEase,
+  MotionProps,
+  MotionStyle,
+  MotionTransition,
+  SoloTheme,
+  StyleDesc,
+} from "@solo/core"
 export type { EventPayload } from "@solo/native"
 export type {
   ApplyEditsResult,

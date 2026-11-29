@@ -197,6 +197,9 @@ pub(crate) struct SoloView {
     pub(crate) scroll_handles: HashMap<u64, gpui::ScrollHandle>,
     /// Native animation clocks keyed by retained element ID.
     pub(crate) motion_states: HashMap<u64, crate::motion::MotionState>,
+    /// Exiting elements whose motion `exit` has ended, destroyed after the
+    /// frame that found them.
+    finished_exits: Vec<u64>,
     /// Live text selection, shared with the paint closures and the napi methods.
     pub(crate) selection: SharedSelection,
     /// Persistent measurement and scroll state for Solid-backed virtual lists.
@@ -247,6 +250,7 @@ impl SoloView {
             custom_registry: CustomElementRegistry::with_defaults(),
             scroll_handles: HashMap::new(),
             motion_states: HashMap::new(),
+            finished_exits: Vec::new(),
             selection,
             virtual_lists: HashMap::new(),
             pending_scrolls: HashMap::new(),
@@ -501,12 +505,13 @@ impl SoloView {
             motion_states: &mut self.motion_states,
             now,
             motion_active: &mut motion_active,
+            finished_exits: &mut self.finished_exits,
             selection: self.selection.clone(),
             inherited,
             root_id: None,
         };
         let child = build_element(expected_child_id, &mut build_ctx, window, cx);
-        if motion_active {
+        if motion_active || !self.finished_exits.is_empty() {
             window.request_animation_frame();
         }
         let Some(focus_handle) = row_focus_handle else {
@@ -1141,6 +1146,7 @@ impl gpui::Render for SoloView {
                     motion_states: &mut self.motion_states,
                     now,
                     motion_active: &mut motion_active,
+                    finished_exits: &mut self.finished_exits,
                     selection: self.selection.clone(),
                     inherited: Inherited::root(&theme),
                     root_id: Some(root_id),
@@ -1149,6 +1155,15 @@ impl gpui::Render for SoloView {
             }
             None => gpui::Empty.into_any_element(),
         };
+        drop(tree);
+        if !self.finished_exits.is_empty() {
+            let mut tree = tree_arc.lock().unwrap();
+            for id in self.finished_exits.drain(..) {
+                tree.finish_exit(id);
+            }
+            // One more frame paints the tree without them.
+            window.request_animation_frame();
+        }
 
         // Linux has no native window tabs, so a window that other windows
         // joined paints the strip itself (see `renderer::tabs`).

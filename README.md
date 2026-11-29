@@ -278,6 +278,48 @@ available to your own components too:
   hover don't fire over a filled child. Give decorative fills
   `pointerEvents: "none"` to let the pointer through.
 
+**Motion.** The `motion` prop animates an element's style natively, every
+frame, without running JavaScript:
+
+```tsx
+<For each={toasts()}>
+  {(toast) => (
+    <View
+      motion={{
+        initial: { opacity: 0, translateY: 12, backgroundColor: "#313244" },
+        animate: { opacity: 1, translateY: 0, backgroundColor: "#45475a" },
+        exit: { opacity: 0, translateX: 40 },
+        transition: { duration: 0.2, ease: "easeOut" },
+      }}
+    >
+      <Text>{toast.text}</Text>
+    </View>
+  )}
+</For>
+```
+
+- `initial` is where a new element starts (`false` starts it at `animate`).
+  A new `animate` value animates from wherever the element is now.
+- Animatable: `width`, `height`, `opacity`, `top`, `right`, `bottom`, `left`,
+  `borderRadius`, `backgroundColor`, `borderColor`, `color`, `translateX` and
+  `translateY`. Colours blend in OKLab, so a midpoint keeps its lightness.
+  A translate moves the element after layout; its siblings stay where they
+  are.
+- `exit` is where the element animates to after it is removed. It stays on
+  screen in its old place for the transition, then the native tree destroys
+  it. Solid is done with it at once, so its listeners, focus and dragging are
+  gone during the exit. A keyed move, where the element is removed and
+  inserted again in the same update, does not exit.
+- `transition` takes `duration` and `delay` in seconds (0.3 and 0 by
+  default) and `ease`: `"linear"`, `"ease"`, `"easeIn"`, `"easeOut"` (the
+  default), `"easeInOut"` or cubic-bezier points `[x1, y1, x2, y2]`.
+- `exit` works for children of a `div` or `View`. A `VirtualList` or other
+  native element that lays out its own children destroys a removed child at
+  once. An exiting element still blocks the pointer where it is filled.
+- Tests can step an animation: pause the test renderer's clock with
+  `clockPause()`, then `clockFastForward(ms)` and `flush()` to draw the frame
+  at that time.
+
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /
 `overscrollBehaviorY`) to stop it at an inner container.

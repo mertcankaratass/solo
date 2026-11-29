@@ -7,6 +7,7 @@ import type { WindowOptions } from "@solo/native"
 
 export type DimensionValue = number | string
 
+/** The properties `motion` animates. Numbers are pixels, except opacity. */
 export interface MotionStyle {
   width?: number
   height?: number
@@ -16,6 +17,13 @@ export interface MotionStyle {
   bottom?: number
   left?: number
   borderRadius?: number
+  /** Any colour `StyleDesc` accepts; interpolated in OKLab. */
+  backgroundColor?: string
+  borderColor?: string
+  color?: string
+  /** Paint offsets: the element moves without moving its siblings. */
+  translateX?: number
+  translateY?: number
 }
 
 export type MotionEase =
@@ -35,8 +43,15 @@ export interface MotionTransition {
 }
 
 export interface MotionProps {
+  /** Where a newly mounted element starts; `false` starts at `animate`. */
   initial?: MotionStyle | false
+  /** Where the element animates to, from wherever it is now. */
   animate: MotionStyle
+  /**
+   * Where the element animates to after it is removed from a `<div>` or
+   * `View`. It keeps painting, without listeners, until the transition ends.
+   */
+  exit?: MotionStyle
   transition?: MotionTransition
 }
 

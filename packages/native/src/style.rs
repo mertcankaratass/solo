@@ -22,6 +22,14 @@ impl Color {
     pub fn hex(&self) -> Option<u32> {
         self.rgba
     }
+
+    /// A colour from `0xRRGGBBAA`, for values computed natively.
+    pub fn from_rgba(rgba: u32) -> Self {
+        Self {
+            source: format!("#{rgba:08x}"),
+            rgba: Some(rgba),
+        }
+    }
 }
 
 impl From<String> for Color {

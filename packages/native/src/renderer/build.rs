@@ -18,6 +18,8 @@ pub(crate) struct BuildCtx<'a> {
     pub motion_states: &'a mut HashMap<u64, crate::motion::MotionState>,
     pub now: std::time::Instant,
     pub motion_active: &'a mut bool,
+    /// Exiting elements whose exit ended this frame; the view destroys them.
+    pub finished_exits: &'a mut Vec<u64>,
     pub selection: SharedSelection,
     /// Inherited text state, resolved the way CSS inherits it. The renderer's
     /// own theme only seeds the root selection wash; custom elements resolve
@@ -95,14 +97,23 @@ pub(crate) fn build_element(
         if let Err(error) = state.sync(source, ctx.now) {
             log::warn!("Invalid motion update for element {id}: {error}");
         }
+        if element.exiting && !state.begin_exit(element.style.as_ref(), ctx.now) {
+            ctx.finished_exits.push(id);
+        }
         state.is_valid().then(|| {
             let (resolved, active) =
                 state.resolve(element.style.as_ref(), element.revision, ctx.now);
             *ctx.motion_active |= active;
+            if element.exiting && !active {
+                ctx.finished_exits.push(id);
+            }
             resolved
         })
     } else {
         ctx.motion_states.remove(&id);
+        if element.exiting {
+            ctx.finished_exits.push(id);
+        }
         None
     };
     let style = animated_style.as_deref().or(element.style.as_ref());

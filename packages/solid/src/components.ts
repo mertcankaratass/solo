@@ -5,7 +5,7 @@
 /// builds with plain tsc; compiled user JSX lands on the same ops anyway.
 
 import type { EventPayload } from "@solo/native"
-import type { SoloTheme, StyleDesc } from "@solo/core"
+import type { MotionProps, SoloTheme, StyleDesc } from "@solo/core"
 import { createMemo, createSignal, For, merge, untrack } from "solid-js"
 import type { Accessor } from "solid-js"
 import { createComponent, universal } from "./runtime.js"
@@ -15,6 +15,8 @@ import type { CellRange, DataGridColumn, DataGridController } from "./data-grid.
 
 export interface ViewProps {
   style?: StyleDesc
+  /** Native style animation; see `MotionProps`. */
+  motion?: MotionProps
   children?: unknown
   onClick?: (event: EventPayload) => void
   onMouseDown?: (event: EventPayload) => void
