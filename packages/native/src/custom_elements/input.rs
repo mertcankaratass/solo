@@ -192,35 +192,45 @@ fn text_editor_bindings(context: &'static str, multiline: bool) -> Vec<KeyBindin
         ]);
     }
 
-    let word_prefix = if cfg!(target_os = "macos") {
-        "alt"
+    // `KeyBinding::new` takes `&'static str`, so each spelling is a literal.
+    let word = if cfg!(target_os = "macos") {
+        [
+            "alt-backspace",
+            "alt-delete",
+            "alt-left",
+            "alt-right",
+            "shift-alt-left",
+            "shift-alt-right",
+        ]
     } else {
-        "ctrl"
+        [
+            "ctrl-backspace",
+            "ctrl-delete",
+            "ctrl-left",
+            "ctrl-right",
+            "shift-ctrl-left",
+            "shift-ctrl-right",
+        ]
     };
     bindings.extend([
-        KeyBinding::new(&format!("{word_prefix}-backspace"), DeleteWordLeft, context),
-        KeyBinding::new(&format!("{word_prefix}-delete"), DeleteWordRight, context),
-        KeyBinding::new(&format!("{word_prefix}-left"), WordLeft, context),
-        KeyBinding::new(&format!("{word_prefix}-right"), WordRight, context),
-        KeyBinding::new(
-            &format!("shift-{word_prefix}-left"),
-            SelectWordLeft,
-            context,
-        ),
-        KeyBinding::new(
-            &format!("shift-{word_prefix}-right"),
-            SelectWordRight,
-            context,
-        ),
+        KeyBinding::new(word[0], DeleteWordLeft, context),
+        KeyBinding::new(word[1], DeleteWordRight, context),
+        KeyBinding::new(word[2], WordLeft, context),
+        KeyBinding::new(word[3], WordRight, context),
+        KeyBinding::new(word[4], SelectWordLeft, context),
+        KeyBinding::new(word[5], SelectWordRight, context),
     ]);
-    for prefix in ["cmd", "ctrl"] {
+    for [all, copy, cut, paste, undo, redo] in [
+        ["cmd-a", "cmd-c", "cmd-x", "cmd-v", "cmd-z", "shift-cmd-z"],
+        ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-v", "ctrl-z", "shift-ctrl-z"],
+    ] {
         bindings.extend([
-            KeyBinding::new(&format!("{prefix}-a"), SelectAll, context),
-            KeyBinding::new(&format!("{prefix}-c"), Copy, context),
-            KeyBinding::new(&format!("{prefix}-x"), Cut, context),
-            KeyBinding::new(&format!("{prefix}-v"), Paste, context),
-            KeyBinding::new(&format!("{prefix}-z"), Undo, context),
-            KeyBinding::new(&format!("shift-{prefix}-z"), Redo, context),
+            KeyBinding::new(all, SelectAll, context),
+            KeyBinding::new(copy, Copy, context),
+            KeyBinding::new(cut, Cut, context),
+            KeyBinding::new(paste, Paste, context),
+            KeyBinding::new(undo, Undo, context),
+            KeyBinding::new(redo, Redo, context),
         ]);
     }
     bindings
@@ -2357,14 +2367,6 @@ impl gpui::Element for EditorTextElement {
                 }
             }
         });
-    }
-}
-
-impl gpui::IntoElement for EditorTextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

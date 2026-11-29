@@ -422,7 +422,7 @@ pub fn dismiss_notification(tag: String) -> Result<()> {
     {
         require_app_bundle("dismissNotification")?;
         crate::application::with_app("dismissNotification", move |cx| {
-            cx.dismiss_system_notification(&tag)
+            cx.dismiss_system_notification(&tag).detach()
         })
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -433,7 +433,7 @@ pub fn dismiss_notification(tag: String) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
         crate::renderer::with_ui_app("dismissNotification", move |cx| {
-            cx.dismiss_system_notification(&tag)
+            cx.dismiss_system_notification(&tag).detach()
         })
     }
     #[cfg(not(any(target_os = "macos", ui_thread)))]

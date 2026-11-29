@@ -43,3 +43,28 @@ pub use credentials::*;
 pub use element_tree::*;
 pub use renderer::*;
 pub use style::*;
+
+/// The operating system whose keyboard conventions Solo follows.
+///
+/// GPUI reads this from the running platform (`App::platform_info`), but
+/// Solo parses shortcuts and automation keystrokes where no `App` is at hand,
+/// so it uses the build target, as GPUI itself did before it took a `cx`.
+pub(crate) const HOST_OS: gpui::OperatingSystem = if cfg!(target_os = "macos") {
+    gpui::OperatingSystem::Mac
+} else if cfg!(target_os = "windows") {
+    gpui::OperatingSystem::Windows
+} else if cfg!(target_os = "freebsd") {
+    gpui::OperatingSystem::FreeBsd
+} else {
+    gpui::OperatingSystem::Linux
+};
+
+/// Whether GPUI's `secondary` modifier is held: Command on macOS, Control
+/// elsewhere. Same as `Modifiers::secondary(cx)`, without needing an `App`.
+pub(crate) fn secondary_held(modifiers: gpui::Modifiers) -> bool {
+    if HOST_OS == gpui::OperatingSystem::Mac {
+        modifiers.platform
+    } else {
+        modifiers.control
+    }
+}

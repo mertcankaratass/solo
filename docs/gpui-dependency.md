@@ -27,12 +27,12 @@ All three crates come from one source so Cargo resolves a single consistent
 graph:
 
 ```toml
-gpui          = { git = "https://github.com/zed-industries/zed", rev = "1d8a29e1e2f65b6be6c176f90af801286ac11cc4", ... }
+gpui          = { git = "https://github.com/zed-industries/zed", rev = "9fa23a0cf0d173f29afc19998b029855ba298326", ... }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "<same>", ... }
 gpui_macos    = { git = "https://github.com/zed-industries/zed", rev = "<same>", ... }  # macOS only
 ```
 
-The exact rev is `1d8a29e1e2f65b6be6c176f90af801286ac11cc4`.
+The exact rev is `9fa23a0cf0d173f29afc19998b029855ba298326`.
 
 ## Why no fork
 
@@ -47,7 +47,7 @@ removed.
 
 ## Toolchain
 
-`rust-toolchain.toml` pins channel `1.98.1`, matching `rust-toolchain.toml` of
+`rust-toolchain.toml` pins channel `1.100.0`, matching `rust-toolchain.toml` of
 the pinned Zed revision. When bumping the GPUI rev, re-check the channel.
 
 ## Accessibility is disabled on macOS

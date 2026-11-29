@@ -763,14 +763,6 @@ impl gpui::Element for VirtualListElement {
     }
 }
 
-impl gpui::IntoElement for VirtualListElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 pub(super) fn virtual_row_ancestor(tree: &RetainedTree, list_id: u64, element_id: u64) -> Option<u64> {
     let mut current = element_id;
     loop {

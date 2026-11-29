@@ -303,14 +303,6 @@ impl Element for WebviewPlaceholder {
     ) {}
 }
 
-impl IntoElement for WebviewPlaceholder {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 // ── The custom element ───────────────────────────────────────────────
 
 /// Retained-side state for `<webview>`.

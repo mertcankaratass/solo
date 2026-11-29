@@ -145,7 +145,7 @@ fn park_pointer_outside_window(_cx: &mut TestCx, _window: AnyWindowHandle) {}
 
 fn simulate_keystrokes(cx: &mut TestCx, window: AnyWindowHandle, keystrokes: &str) {
     for keystroke_text in keystrokes.split_whitespace() {
-        let keystroke = gpui::Keystroke::parse(keystroke_text)
+        let keystroke = gpui::Keystroke::parse_with_os(keystroke_text, crate::HOST_OS)
             .unwrap_or_else(|_| panic!("Invalid keystroke: {}", keystroke_text));
         cx.update_window(window, |_, window, cx| {
             window.dispatch_keystroke(keystroke, cx);
@@ -1357,7 +1357,7 @@ impl TestSoloRenderer {
         #[cfg(not(target_os = "macos"))]
         let _ = key;
         with_window(self.window_root_of(element_id)?, |cx, window, _view| {
-            let parsed = gpui::Keystroke::parse(&keystroke).map_err(|e| {
+            let parsed = gpui::Keystroke::parse_with_os(&keystroke, crate::HOST_OS).map_err(|e| {
                 Error::from_reason(format!("Invalid keystroke '{}': {}", keystroke, e))
             })?;
 
@@ -1381,7 +1381,7 @@ impl TestSoloRenderer {
     #[napi]
     pub fn simulate_key_up(&self, keystroke: String, element_id: Option<f64>) -> Result<()> {
         with_window(self.window_root_of(element_id)?, |cx, window, _view| {
-            let parsed = gpui::Keystroke::parse(&keystroke).map_err(|e| {
+            let parsed = gpui::Keystroke::parse_with_os(&keystroke, crate::HOST_OS).map_err(|e| {
                 Error::from_reason(format!("Invalid keystroke '{}': {}", keystroke, e))
             })?;
 

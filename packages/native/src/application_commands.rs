@@ -35,7 +35,7 @@ pub(crate) struct ParsedApplicationCommand {
 /// Whether a shortcut uses the platform's primary command modifier: Command
 /// on macOS, Control elsewhere. GPUI calls this the `secondary` modifier.
 fn is_command_modified(modifiers: gpui::Modifiers) -> bool {
-    modifiers.secondary()
+    crate::secondary_held(modifiers)
 }
 
 /// Parse and validate the complete command list before it is installed.
@@ -120,7 +120,7 @@ fn parse_application_shortcut(source: &str) -> Result<Keystroke> {
         })
         .collect::<Vec<_>>()
         .join("-");
-    let keystroke = Keystroke::parse(&normalized).map_err(|error| {
+    let keystroke = Keystroke::parse_with_os(&normalized, crate::HOST_OS).map_err(|error| {
         Error::from_reason(format!(
             "Invalid application command shortcut {source:?}: {error}"
         ))
@@ -387,7 +387,7 @@ pub(crate) fn replace_application_commands(
             {
                 bindings.push(
                     gpui::KeyBinding::load(
-                        &shortcut.unparse(),
+                        &shortcut.unparse(cx.platform_info().os),
                         Box::new(InvokeCommand {
                             id: command.command.id.clone(),
                         }),
@@ -399,7 +399,7 @@ pub(crate) fn replace_application_commands(
                         )),
                         false,
                         None,
-                        &gpui::DummyKeyboardMapper,
+                        cx,
                     )
                     .map_err(|e| Error::from_reason(e.to_string()))?,
                 );

@@ -206,14 +206,6 @@ impl gpui::Element for BoundsWrapper {
     }
 }
 
-impl gpui::IntoElement for BoundsWrapper {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 pub fn bounds_tracker(id: u64) -> impl IntoElement {
     canvas(
         |bounds, _, _| bounds,
@@ -498,7 +490,7 @@ pub fn dispatch_file_drop(window: &mut Window, cx: &mut App, paths: Vec<String>,
 /// grammar and its error carries no detail beyond the offending string.
 #[cfg(feature = "automation")]
 pub fn parse_keystroke(keystroke: &str) -> Result<Keystroke, String> {
-    Keystroke::parse(keystroke)
+    Keystroke::parse_with_os(keystroke, crate::HOST_OS)
         .map_err(|error| format!("Invalid keystroke '{keystroke}': {error}"))
 }
 

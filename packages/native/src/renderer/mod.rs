@@ -4886,6 +4886,12 @@ fn to_gpui_window_options(
         tabbing_identifier: options.tabbing_identifier.clone(),
         use_display_p3: options.use_display_p3.unwrap_or(false),
         display_id,
+        // GPUI defers a frame that an inactive window requests within about
+        // 33 ms of its last one, and retries on the display link. An occluded
+        // window has no display link, and Solo's `setNeedsDisplay` fallback
+        // (`refresh_view`) asks only once, so the deferred frame was lost: a
+        // background window kept painting a stale tree.
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }

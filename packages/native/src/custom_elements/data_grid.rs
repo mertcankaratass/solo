@@ -725,7 +725,7 @@ impl GridState {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let extend = modifiers.shift;
-        let jump = modifiers.secondary();
+        let jump = crate::secondary_held(modifiers);
         let page = self.page_rows();
         match keystroke.key.as_str() {
             "up" if jump => self.move_head(|cell, _| CellPos { row: 0, ..cell }, extend),
@@ -855,14 +855,14 @@ impl GridState {
             };
             let top = CellPos { row: 0, column };
             let bottom = CellPos { row: last.row, column };
-            self.press(top, bottom, event.modifiers.shift, event.modifiers.secondary());
+            self.press(top, bottom, event.modifiers.shift, crate::secondary_held(event.modifiers));
             self.drag = Some(Drag::Select { header: true });
             return;
         }
         let Some(cell) = self.cell_at(x, y) else {
             return;
         };
-        self.press(cell, cell, event.modifiers.shift, event.modifiers.secondary());
+        self.press(cell, cell, event.modifiers.shift, crate::secondary_held(event.modifiers));
         self.drag = Some(Drag::Select { header: false });
     }
 
@@ -1428,14 +1428,6 @@ impl Element for GridBody {
                 cx.stop_propagation();
             }
         });
-    }
-}
-
-impl IntoElement for GridBody {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
