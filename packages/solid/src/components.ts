@@ -32,6 +32,13 @@ export interface ViewProps {
    * its style scrolls (`overflow`, `overflowX` or `overflowY: "scroll"`).
    */
   ref?: (controller: ScrollController) => void
+  /**
+   * Once the view scrolls: where it is scrolled to changed, or how far it
+   * can scroll. `scrollX`/`scrollY` are the painted offset and
+   * `maxScrollX`/`maxScrollY` the extent, in pixels; an axis that does not
+   * scroll has an extent of 0. At most one per frame, whatever moved it.
+   */
+  onScrollChange?: (event: EventPayload) => void
 }
 
 /** A flex container. Maps to the native "div" element. */
@@ -107,6 +114,11 @@ export interface VirtualListProps<T> {
   testId?: string
   /** Receives the list's `ScrollController`; `scrollToItem` takes an item index. */
   ref?: (controller: ScrollController) => void
+  /**
+   * Where the list is scrolled to changed, or how far it can scroll:
+   * `scrollY` and `maxScrollY` in pixels. At most one per frame.
+   */
+  onScrollChange?: (event: EventPayload) => void
 }
 
 /** Pixels of rows mounted before the list reports its first range. */
@@ -195,6 +207,9 @@ export function VirtualList<T>(props: VirtualListProps<T>): SoloSolidNode {
     },
     get ref() {
       return props.ref
+    },
+    get onScrollChange() {
+      return props.onScrollChange
     },
     onRangeChange: (event: EventPayload) =>
       setRange({

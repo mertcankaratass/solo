@@ -38,6 +38,13 @@ export interface SoloIntrinsicProps {
   onBlur?: (event: EventPayload) => void
   onScroll?: (event: EventPayload) => void
   /**
+   * A scroll container or `<virtual-list>`: where it is scrolled to changed,
+   * or how far it can scroll. `scrollX`/`scrollY` are the painted offset and
+   * `maxScrollX`/`maxScrollY` the extent, in pixels; an axis that does not
+   * scroll has an extent of 0. At most one per frame, whatever moved it.
+   */
+  onScrollChange?: (event: EventPayload) => void
+  /**
    * `<input>`/`<textarea>`: the text changed. `revision` is its revision,
    * `edits` the edits that made it (apply them in order) and `origin` what
    * caused them. `value`, the new text, is set for `<input>` only; read a

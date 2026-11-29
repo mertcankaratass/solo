@@ -254,6 +254,15 @@ fn left_mouse_is_current_event() -> bool {
     true
 }
 
+/// Whether `style` scrolls on the X and Y axes. An axis-specific `overflow`
+/// overrides the shorthand.
+pub(crate) fn scroll_axes(style: &StyleDesc) -> (bool, bool) {
+    let scrolls = |axis: &Option<String>| {
+        axis.as_deref().or(style.overflow.as_deref()) == Some("scroll")
+    };
+    (scrolls(&style.overflow_x), scrolls(&style.overflow_y))
+}
+
 pub(crate) fn build_div(
     element: &crate::retained_tree::RetainedElement,
     style: Option<&StyleDesc>,
@@ -323,12 +332,7 @@ pub(crate) fn build_div(
     // flex + min_w_0 on the scroller, flex_none on the child.
     let mut overflow_x_only = false;
     if let Some(style) = style {
-        // Resolve each axis: axis-specific overrides shorthand.
-        let resolved_x = style.overflow_x.as_deref().or(style.overflow.as_deref());
-        let resolved_y = style.overflow_y.as_deref().or(style.overflow.as_deref());
-
-        let needs_scroll_x = resolved_x == Some("scroll");
-        let needs_scroll_y = resolved_y == Some("scroll");
+        let (needs_scroll_x, needs_scroll_y) = scroll_axes(style);
         let contains_scroll_x = needs_scroll_x
             && style
                 .overscroll_behavior_x

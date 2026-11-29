@@ -115,6 +115,23 @@ describe("ScrollController", () => {
     expect(ops.indexOf("setText")).toBeLessThan(ops.indexOf("scrollTo"))
   })
 
+  it("listens for scrollChange on a View and a VirtualList", () => {
+    const renderer = new MockNativeRenderer()
+    const onScrollChange = () => {}
+    mountTest(
+      () => (
+        <View style={{ overflow: "scroll" }} onScrollChange={onScrollChange}>
+          <VirtualList items={["a"]} onScrollChange={onScrollChange} renderRow={(item) => <Text>{item}</Text>} />
+        </View>
+      ),
+      renderer,
+    )
+    const listening = renderer.ops
+      .filter((op) => op[0] === "setEventListener" && op[2] === "scrollChange" && op[3] === true)
+      .map((op) => renderer.getElement(op[1] as number)?.type)
+    expect(listening.sort()).toEqual(["div", "virtual-list"])
+  })
+
   it("throws when the renderer cannot scroll", () => {
     const renderer = new MockNativeRenderer()
     Object.assign(renderer, { scrollTo: undefined, getScrollOffset: undefined })

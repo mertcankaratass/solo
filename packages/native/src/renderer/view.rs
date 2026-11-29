@@ -17,6 +17,31 @@ pub(crate) enum PendingScroll {
     Item(usize),
 }
 
+/// Reports where a scroll container or virtual list is scrolled to, at most
+/// once per frame; see `SoloView::report_scroll_changes`.
+pub(crate) const SCROLL_CHANGE_EVENT: &str = "scrollChange";
+
+/// A painted scroll position, as `scrollChange` last reported it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ScrollPosition {
+    /// The native offset: negative pixels.
+    offset: gpui::Point<gpui::Pixels>,
+    /// How far each axis can scroll: positive pixels.
+    max: gpui::Point<gpui::Pixels>,
+}
+
+/// The last child of a window's root: its paint runs after every element of
+/// the frame, deferred ones included, was laid out and clamped, and reports
+/// the scroll positions that frame settled on.
+fn scroll_change_reporter(cx: &mut gpui::Context<SoloView>) -> impl gpui::IntoElement {
+    use gpui::Styled as _;
+    let report = cx.processor(|view: &mut SoloView, _: (), _, _| view.report_scroll_changes());
+    gpui::canvas(|_, _, _| (), move |_, _, window, cx| report((), window, cx))
+        .absolute()
+        .w(gpui::px(0.0))
+        .h(gpui::px(0.0))
+}
+
 /// Scroll a retained child into view using its painted bounds.
 ///
 /// GPUI's `ScrollHandle::scroll_to_item` only tracks layout children that its
@@ -160,6 +185,8 @@ pub(crate) struct SoloView {
     /// container before the build that creates its handle, or a virtual list
     /// before its first layout. The build applies them.
     pub(crate) pending_scrolls: HashMap<u64, PendingScroll>,
+    /// What `scrollChange` last reported, for each element listening to it.
+    reported_scrolls: HashMap<u64, ScrollPosition>,
     /// Motion / review clock. Live wall time unless automation freezes it.
     pub(crate) clock: crate::automation::AutomationClock,
     /// The single live system-appearance observer, when subscribed by Solid.
@@ -202,6 +229,7 @@ impl SoloView {
             selection,
             virtual_lists: HashMap::new(),
             pending_scrolls: HashMap::new(),
+            reported_scrolls: HashMap::new(),
             clock: crate::automation::AutomationClock::new(),
             system_appearance_subscription: None,
             quit_hook: None,
@@ -577,6 +605,65 @@ impl SoloView {
         }
     }
 
+    /// Emit `scrollChange` for each listening scroll container and virtual
+    /// list whose offset or extent differs from its last report. Runs once
+    /// per frame, at paint, when every layout and clamp of the frame is done.
+    /// A listener added later first reports against zero, so it hears the
+    /// extent of anything that scrolls.
+    fn report_scroll_changes(&mut self) {
+        if self.scroll_handles.is_empty() && self.virtual_lists.is_empty() {
+            self.reported_scrolls.clear();
+            return;
+        }
+        let tree_arc = self.tree.clone();
+        let tree = tree_arc.lock().unwrap();
+        let listening = |id: &u64| {
+            tree.elements
+                .get(id)
+                .filter(|element| element.events.contains(SCROLL_CHANGE_EVENT))
+        };
+        let lists = self.virtual_lists.iter().filter_map(|(&id, entry)| {
+            listening(&id)?;
+            Some((
+                id,
+                ScrollPosition {
+                    offset: entry.state.scroll_px_offset_for_scrollbar(),
+                    max: entry.state.max_offset_for_scrollbar(),
+                },
+            ))
+        });
+        let containers = self.scroll_handles.iter().filter_map(|(&id, handle)| {
+            let (scrolls_x, scrolls_y) = scroll_axes(listening(&id)?.style.as_ref()?);
+            let max = handle.max_offset();
+            // GPUI measures the overflow of both axes; one that does not
+            // scroll cannot be scrolled to it.
+            let axis = |scrolls: bool, max: gpui::Pixels| if scrolls { max } else { gpui::px(0.0) };
+            Some((
+                id,
+                ScrollPosition {
+                    offset: handle.offset(),
+                    max: gpui::point(axis(scrolls_x, max.x), axis(scrolls_y, max.y)),
+                },
+            ))
+        });
+        let mut reported = HashMap::new();
+        for (id, position) in lists.chain(containers) {
+            let previous = self.reported_scrolls.get(&id).copied().unwrap_or_default();
+            if position != previous {
+                // `0 - v`, so an unscrolled axis reports 0, not -0.
+                let pixels = |value: gpui::Pixels| f64::from(f32::from(value));
+                emit_event_full(&self.event_callback, id, SCROLL_CHANGE_EVENT, |payload| {
+                    payload.scroll_x = Some(0.0 - pixels(position.offset.x));
+                    payload.scroll_y = Some(0.0 - pixels(position.offset.y));
+                    payload.max_scroll_x = Some(pixels(position.max.x));
+                    payload.max_scroll_y = Some(pixels(position.max.y));
+                });
+            }
+            reported.insert(id, position);
+        }
+        self.reported_scrolls = reported;
+    }
+
     pub(crate) fn scroll_offset(&self, id: u64) -> Option<[f64; 2]> {
         self.virtual_list_offset(id).or_else(|| {
             let offset = self.scroll_handles.get(&id)?.offset();
@@ -884,6 +971,7 @@ impl gpui::Render for SoloView {
                 .child(selection_frame_reset(self.selection.clone()))
                 .child(crate::automation::bounds_frame_reset())
                 .child(result)
+                .child(scroll_change_reporter(cx))
                 .into_any_element()
         };
 

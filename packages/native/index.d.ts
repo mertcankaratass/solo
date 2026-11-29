@@ -696,6 +696,20 @@ export interface EventPayload {
    */
   touchPhase?: string
   /**
+   * The painted offset, in pixels from the start of the content.
+   * Populated for: scrollChange.
+   */
+  scrollX?: number
+  /** Populated for: scrollChange. */
+  scrollY?: number
+  /**
+   * How far the X axis can scroll; 0 when it does not scroll.
+   * Populated for: scrollChange.
+   */
+  maxScrollX?: number
+  /** How far the Y axis can scroll. Populated for: scrollChange. */
+  maxScrollY?: number
+  /**
    * true = mouse entered element, false = mouse left element.
    * Populated for: mouseEnter, mouseLeave.
    */

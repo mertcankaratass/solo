@@ -73,6 +73,17 @@ pub struct EventPayload {
     /// Populated for: scroll (trackpad gestures).
     pub touch_phase: Option<String>,
 
+    /// The painted offset, in pixels from the start of the content.
+    /// Populated for: scrollChange.
+    pub scroll_x: Option<f64>,
+    /// Populated for: scrollChange.
+    pub scroll_y: Option<f64>,
+    /// How far the X axis can scroll; 0 when it does not scroll.
+    /// Populated for: scrollChange.
+    pub max_scroll_x: Option<f64>,
+    /// How far the Y axis can scroll. Populated for: scrollChange.
+    pub max_scroll_y: Option<f64>,
+
     // ── Hover ────────────────────────────────────────────────────────
     /// true = mouse entered element, false = mouse left element.
     /// Populated for: mouseEnter, mouseLeave.
@@ -187,6 +198,10 @@ impl Default for EventPayload {
             delta_y: None,
             precise: None,
             touch_phase: None,
+            scroll_x: None,
+            scroll_y: None,
+            max_scroll_x: None,
+            max_scroll_y: None,
             hovered: None,
             value: None,
             navigation_id: None,

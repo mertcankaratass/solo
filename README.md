@@ -159,6 +159,16 @@ past the end is clamped to the content when the next frame lays it out. On
 a `View` that does not scroll, `scrollOffset()` returns `{ x: 0, y: 0 }`
 and the other methods do nothing.
 
+To follow where it is scrolled to, use `onScrollChange` on the same
+elements. It reports the painted offset (`scrollX`, `scrollY`) and how far
+each axis can scroll (`maxScrollX`, `maxScrollY`; 0 for an axis that does
+not scroll), at most once per frame. It fires for any cause: the wheel, the
+scrollbar, `scrollTo`, `scrollToItem`, `followTail`, or content that grows
+or shrinks under the offset. Content that overflows is reported on the
+first frame. `onScroll`
+is different: it is the raw wheel input. A header that follows a body
+through `onScrollChange` is drawn a frame behind it.
+
 **Syntax highlighting.** Tree-sitter highlighting for `code`, `diff` and
 markdown code blocks is opt-in: build `@solo/native` with a `syntax-*`
 feature (`syntax-all` adds every grammar, about 8 MB). Without one, code

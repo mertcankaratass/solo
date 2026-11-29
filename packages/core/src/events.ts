@@ -37,6 +37,7 @@ export const EVENT_PROPS = [
   ["onBlur", "blur"],
   // Scroll events
   ["onScroll", "scroll"],
+  ["onScrollChange", "scrollChange"],
 ] as const
 
 const EVENT_PROP_TO_TYPE = new Map<string, string>(
