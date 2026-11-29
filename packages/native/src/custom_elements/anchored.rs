@@ -295,14 +295,7 @@ impl CustomElement for AnchoredElement {
         }
         // Deferred overlays paint over the window blur. A missing fill lets the
         // page show through the card. Force an opaque surface when JS omitted one.
-        let has_fill = ctx.style.is_some_and(|style| {
-            style
-                .background_color
-                .as_ref()
-                .or(style.background.as_ref())
-                .and_then(|color| color.hex())
-                .is_some_and(|hex| hex & 0xFF > 0)
-        });
+        let has_fill = ctx.style.is_some_and(crate::style::StyleDesc::has_opaque_background);
         if !has_fill {
             content = content.bg(gpui::rgb(0x1A1A1A));
         }

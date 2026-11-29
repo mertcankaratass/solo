@@ -40,8 +40,18 @@ export interface MotionProps {
   transition?: MotionTransition
 }
 
+/** One box-shadow layer. */
+export interface BoxShadowDesc {
+  color: string
+  offsetX?: number
+  offsetY?: number
+  blur?: number
+  spread?: number
+  inset?: boolean
+}
+
 /** Style keys whose value is itself a style, applied natively on a state. */
-type PseudoStyleKey = "hover" | "active" | "fileDragOver"
+type PseudoStyleKey = "hover" | "active" | "focus" | "focusVisible" | "fileDragOver"
 
 export interface StyleDesc {
   display?: string
@@ -88,10 +98,13 @@ export interface StyleDesc {
   bottom?: number
   left?: number
 
+  /** A CSS colour or `linear-gradient(<angle>, <stop>, <stop>)`. */
   background?: string
   backgroundColor?: string
   color?: string
   opacity?: number
+  /** One or more shadows, or a CSS `box-shadow` string (or `"none"`). */
+  boxShadow?: BoxShadowDesc | BoxShadowDesc[] | string
 
   borderWidth?: number
   /** Width of one side; overrides `borderWidth` for that side. */
@@ -101,6 +114,7 @@ export interface StyleDesc {
   borderLeftWidth?: number
   /** One color for every side; GPUI paints a single border color. */
   borderColor?: string
+  borderStyle?: "solid" | "dashed"
   borderRadius?: number
   borderTopLeftRadius?: number
   borderTopRightRadius?: number
@@ -110,6 +124,8 @@ export interface StyleDesc {
   fontSize?: number
   fontFamily?: string
   fontWeight?: string | number
+  fontStyle?: "normal" | "italic"
+  textDecoration?: "none" | "underline" | "line-through"
   textAlign?: string
   lineHeight?: number
   whiteSpace?: "normal" | "nowrap"
@@ -142,6 +158,10 @@ export interface StyleDesc {
   // Nesting is one level deep: they cannot contain each other.
   hover?: Omit<StyleDesc, PseudoStyleKey>
   active?: Omit<StyleDesc, PseudoStyleKey>
+  /** Applied while this element has keyboard focus. */
+  focus?: Omit<StyleDesc, PseudoStyleKey>
+  /** Applied while this element has focus from keyboard navigation. */
+  focusVisible?: Omit<StyleDesc, PseudoStyleKey>
   /** Applied while files dragged in from outside the app (Finder) hover the element. */
   fileDragOver?: Omit<StyleDesc, PseudoStyleKey>
 }

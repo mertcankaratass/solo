@@ -244,9 +244,28 @@ pub(crate) fn apply_styles<E: gpui::Styled>(mut el: E, style: &StyleDesc) -> E {
     if let Some(left) = style.left {
         el = el.left(gpui::px(left as f32));
     }
-    let bg = style.background_color.as_ref().or(style.background.as_ref());
-    if let Some(hex) = bg.and_then(|bg| bg.hex()) {
+    if let Some(hex) = style.background_color.as_ref().and_then(|bg| bg.hex()) {
         el = el.bg(gpui::rgba(hex));
+    } else if let Some(ref bg) = style.background {
+        match bg.parsed() {
+            crate::style::ParsedBackground::Color(hex) => {
+                el = el.bg(gpui::rgba(hex));
+            }
+            crate::style::ParsedBackground::LinearGradient(g) => {
+                let from = gpui::linear_color_stop(gpui::rgba(g.from.rgba), g.from.percentage);
+                let to = gpui::linear_color_stop(gpui::rgba(g.to.rgba), g.to.percentage);
+                el = el.bg(gpui::linear_gradient(g.angle, from, to));
+            }
+            crate::style::ParsedBackground::Invalid => {}
+        }
+    }
+    if let Some(ref shadows) = style.box_shadow {
+        let gpui_shadows: Vec<gpui::BoxShadow> = shadows
+            .shadows()
+            .iter()
+            .filter_map(crate::style::BoxShadowDesc::to_gpui)
+            .collect();
+        el = el.shadow(gpui_shadows);
     }
     if let Some(hex) = style.color.as_ref().and_then(|color| color.hex()) {
         el = el.text_color(gpui::rgba(hex));
@@ -259,6 +278,20 @@ pub(crate) fn apply_styles<E: gpui::Styled>(mut el: E, style: &StyleDesc) -> E {
     }
     if let Some(ref weight) = style.font_weight {
         el = el.font_weight(parse_font_weight(weight));
+    }
+    match style.font_style.as_deref() {
+        Some("italic") => el = el.italic(),
+        Some("normal") => el = el.not_italic(),
+        _ => {}
+    }
+    match style.text_decoration.as_deref() {
+        Some("underline") => el = el.underline(),
+        Some("line-through") => el = el.line_through(),
+        Some("none") => {
+            el.style().text.underline = None;
+            el.style().text.strikethrough = None;
+        }
+        _ => {}
     }
     // `textAlign` was in the style type but implemented nowhere.
     match style.text_align.as_deref() {
@@ -313,6 +346,13 @@ pub(crate) fn apply_styles<E: gpui::Styled>(mut el: E, style: &StyleDesc) -> E {
     }
     if let Some(hex) = style.border_color.as_ref().and_then(|color| color.hex()) {
         el = el.border_color(gpui::rgba(hex));
+    }
+    match style.border_style.as_deref() {
+        Some("dashed") => el = el.border_dashed(),
+        Some("solid") => {
+            el.style().border_style = Some(gpui::BorderStyle::Solid);
+        }
+        _ => {}
     }
     if let Some(opacity) = style.opacity {
         el = el.opacity(opacity as f32);

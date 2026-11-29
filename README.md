@@ -118,9 +118,14 @@ components, plus the native elements `div`, `text`, `img`, `svg`, `input`,
 window on Linux/X11, WebView2 on Windows).
 
 **Styling.** A CSS-like subset (`StyleDesc`) applied natively: flexbox,
-borders, opacity, hover and active states, scrolling, and text metrics.
-GPUI's default `display` is block, so set `display: "flex"` wherever you use
-flex properties.
+borders (`borderWidth`, per-side widths, `borderColor`, `borderStyle: "solid" | "dashed"`),
+shadows (`boxShadow` as an object, array of objects, or CSS string), linear
+gradients (`background: "linear-gradient(<angle>, <stop>, <stop>)"`), opacity,
+pseudo-states (`hover`, `active`, `focus`, `focusVisible`, `fileDragOver`),
+scrolling, and text styles (`fontStyle: "normal" | "italic"`,
+`textDecoration: "none" | "underline" | "line-through"`, weight, family,
+alignment, line height, and clamping). GPUI's default `display` is block, so
+set `display: "flex"` wherever you use flex properties.
 
 **Large lists.** `VirtualList` mounts only the rows near the viewport:
 
