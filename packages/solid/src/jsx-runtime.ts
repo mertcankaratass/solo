@@ -46,6 +46,13 @@ export interface SoloIntrinsicProps {
    */
   onScrollChange?: (event: EventPayload) => void
   /**
+   * The element's painted bounds in window coordinates (`x`, `y`, `width`,
+   * `height`) changed. Fires on the first painted frame and whenever the
+   * bounds change, at most once per frame. Reacting by changing layout takes
+   * effect on the following frame.
+   */
+  onLayout?: (event: EventPayload) => void
+  /**
    * `<input>`/`<textarea>`: the text changed. `revision` is its revision,
    * `edits` the edits that made it (apply them in order) and `origin` what
    * caused them. `value`, the new text, is set for `<input>` only; read a

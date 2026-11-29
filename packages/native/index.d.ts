@@ -770,10 +770,12 @@ export interface EventPayload {
   /** The resized column's index. Populated for: `<data-grid>` columnResize. */
   column?: number
   /**
-   * The resized column's new width in pixels. Populated for:
-   * `<data-grid>` columnResize.
+   * The painted width in pixels. Populated for: `<data-grid>` columnResize,
+   * layout.
    */
   width?: number
+  /** The painted height in pixels. Populated for: layout. */
+  height?: number
   /**
    * Absolute paths of the files and folders dropped from outside the app,
    * in the order the platform reports them. Paths that are not valid

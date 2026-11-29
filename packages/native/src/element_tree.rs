@@ -123,15 +123,17 @@ pub struct EventPayload {
     /// is out of range. Populated for: rangeChange, when a row has focus.
     pub focused_index: Option<f64>,
 
-    // ── Data grid ────────────────────────────────────────────────────
+    // ── Data grid & layout ───────────────────────────────────────────
     /// The selected cell ranges, primary last. Populated for: `<data-grid>`
     /// selectionChange.
     pub cell_ranges: Option<Vec<CellRangePayload>>,
     /// The resized column's index. Populated for: `<data-grid>` columnResize.
     pub column: Option<f64>,
-    /// The resized column's new width in pixels. Populated for:
-    /// `<data-grid>` columnResize.
+    /// The painted width in pixels. Populated for: `<data-grid>` columnResize,
+    /// layout.
     pub width: Option<f64>,
+    /// The painted height in pixels. Populated for: layout.
+    pub height: Option<f64>,
 
     // ── File drop ────────────────────────────────────────────────────
     /// Absolute paths of the files and folders dropped from outside the app,
@@ -238,6 +240,7 @@ impl Default for EventPayload {
             cell_ranges: None,
             column: None,
             width: None,
+            height: None,
             paths: None,
             urls: None,
             revision: None,

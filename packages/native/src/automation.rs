@@ -21,7 +21,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ElementBounds {
     pub x: f64,
     pub y: f64,
@@ -31,20 +31,25 @@ pub struct ElementBounds {
 
 impl ElementBounds {
     fn from_gpui(bounds: Bounds<Pixels>) -> Self {
+        let px_f64 = |v: Pixels| {
+            let n = f64::from(f32::from(v));
+            if n == 0.0 { 0.0 } else { n }
+        };
         Self {
-            x: f64::from(f32::from(bounds.origin.x)),
-            y: f64::from(f32::from(bounds.origin.y)),
-            width: f64::from(f32::from(bounds.size.width)),
-            height: f64::from(f32::from(bounds.size.height)),
+            x: px_f64(bounds.origin.x),
+            y: px_f64(bounds.origin.y),
+            width: px_f64(bounds.size.width),
+            height: px_f64(bounds.size.height),
         }
     }
-
 }
 
 thread_local! {
     /// Per window, so one window's frame does not drop another's bounds.
     /// Element IDs are unique across windows, so lookups search them all.
     static BOUNDS: RefCell<HashMap<WindowId, HashMap<u64, ElementBounds>>> = RefCell::new(HashMap::new());
+    /// Last bounds reported through `onLayout` per window.
+    static REPORTED_LAYOUT: RefCell<HashMap<WindowId, HashMap<u64, ElementBounds>>> = RefCell::new(HashMap::new());
 }
 
 /// Zero-size canvas. Paint it with the selection reset, before any content.
@@ -85,9 +90,128 @@ pub fn all_bounds() -> HashMap<u64, ElementBounds> {
     })
 }
 
-/// Drop a closed window's bounds.
+/// Drop a closed window's bounds and `onLayout` state.
 pub fn forget_window(id: WindowId) {
     BOUNDS.with(|cell| cell.borrow_mut().remove(&id));
+    REPORTED_LAYOUT.with(|cell| cell.borrow_mut().remove(&id));
+}
+
+/// Compare this frame's painted bounds in `window` against the last reported
+/// `onLayout` bounds for that window. Returns `(id, bounds)` for every element
+/// listening to `layout` whose bounds changed, sorted by element id. Elements
+/// that did not paint or stopped listening are dropped from the cache.
+pub fn take_changed_layouts(
+    window: &Window,
+    tree: &crate::retained_tree::RetainedTree,
+) -> Vec<(u64, ElementBounds)> {
+    let window_id = window.window_handle().window_id();
+    let current: Vec<(u64, ElementBounds)> = BOUNDS.with(|cell| {
+        cell.borrow()
+            .get(&window_id)
+            .map(|map| {
+                map.iter()
+                    .filter(|(id, _)| {
+                        tree.elements
+                            .get(id)
+                            .is_some_and(|el| el.events.contains("layout"))
+                    })
+                    .map(|(&id, &bounds)| (id, bounds))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+
+    if current.is_empty() {
+        REPORTED_LAYOUT.with(|cell| {
+            cell.borrow_mut().remove(&window_id);
+        });
+        return Vec::new();
+    }
+
+    let mut changed = Vec::new();
+    let mut next = HashMap::with_capacity(current.len());
+    REPORTED_LAYOUT.with(|cell| {
+        let mut reported = cell.borrow_mut();
+        let previous = reported.get(&window_id);
+        for (id, bounds) in current {
+            if previous.and_then(|map| map.get(&id)) != Some(&bounds) {
+                changed.push((id, bounds));
+            }
+            next.insert(id, bounds);
+        }
+        reported.insert(window_id, next);
+    });
+    changed.sort_unstable_by_key(|(id, _)| *id);
+    changed
+}
+
+/// Wraps an element that cannot take children (e.g. `<img>`, `<svg>`) to record
+/// its painted bounds without altering layout.
+pub struct BoundsWrapper {
+    id: u64,
+    child: gpui::AnyElement,
+}
+
+pub fn with_bounds_tracking(id: u64, child: gpui::AnyElement) -> gpui::AnyElement {
+    use gpui::IntoElement as _;
+    BoundsWrapper { id, child }.into_any_element()
+}
+
+impl gpui::Element for BoundsWrapper {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        record_bounds(window, self.id, bounds);
+        self.child.paint(window, cx);
+    }
+}
+
+impl gpui::IntoElement for BoundsWrapper {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
 }
 
 pub fn bounds_tracker(id: u64) -> impl IntoElement {

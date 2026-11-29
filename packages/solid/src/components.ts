@@ -40,6 +40,12 @@ export interface ViewProps {
    * scroll has an extent of 0. At most one per frame, whatever moved it.
    */
   onScrollChange?: (event: EventPayload) => void
+  /**
+   * The view's painted bounds in window coordinates (`x`, `y`, `width`,
+   * `height`) changed. Fires on the first painted frame and whenever the
+   * bounds change, at most once per frame.
+   */
+  onLayout?: (event: EventPayload) => void
 }
 
 /** A flex container. Maps to the native "div" element. */
@@ -54,6 +60,11 @@ export interface TextProps {
   children?: unknown
   /** Stable locator id for automation and tests. */
   testId?: string
+  /**
+   * The text element's painted bounds in window coordinates (`x`, `y`,
+   * `width`, `height`) changed. At most once per frame.
+   */
+  onLayout?: (event: EventPayload) => void
 }
 
 /** Styled text content. Maps to the native "text" element. */
@@ -120,6 +131,12 @@ export interface VirtualListProps<T> {
    * `scrollY` and `maxScrollY` in pixels. At most one per frame.
    */
   onScrollChange?: (event: EventPayload) => void
+  /**
+   * The view's painted bounds in window coordinates (`x`, `y`, `width`,
+   * `height`) changed. Fires on the first painted frame and whenever the
+   * bounds change, at most once per frame.
+   */
+  onLayout?: (event: EventPayload) => void
 }
 
 /** Pixels of rows mounted before the list reports its first range. */
@@ -212,6 +229,9 @@ export function VirtualList<T>(props: VirtualListProps<T>): SoloSolidNode {
     get onScrollChange() {
       return props.onScrollChange
     },
+    get onLayout() {
+      return props.onLayout
+    },
     onRangeChange: (event: EventPayload) =>
       setRange({
         start: event.rangeStart ?? 0,
@@ -268,6 +288,12 @@ export interface DataGridProps {
    * per frame.
    */
   onScrollChange?: (event: EventPayload) => void
+  /**
+   * The view's painted bounds in window coordinates (`x`, `y`, `width`,
+   * `height`) changed. Fires on the first painted frame and whenever the
+   * bounds change, at most once per frame.
+   */
+  onLayout?: (event: EventPayload) => void
 }
 
 /**
@@ -337,6 +363,9 @@ export function DataGrid(props: DataGridProps): SoloSolidNode {
     },
     get onScrollChange() {
       return props.onScrollChange
+    },
+    get onLayout() {
+      return props.onLayout
     },
   })
   return el

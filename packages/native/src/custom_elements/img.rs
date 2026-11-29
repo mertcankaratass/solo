@@ -118,7 +118,12 @@ impl CustomElement for ImgElement {
             el = crate::renderer::apply_styles(el, style);
         }
 
-        el.into_any_element()
+        let any = el.into_any_element();
+        if cfg!(feature = "automation") || ctx.events.contains("layout") {
+            crate::automation::with_bounds_tracking(ctx.id, any)
+        } else {
+            any
+        }
     }
 
     fn set_prop(&mut self, key: &str, value: serde_json::Value) {
@@ -237,7 +242,12 @@ impl CustomElement for SvgElement {
         if let Some(style) = ctx.style {
             icon = crate::renderer::apply_styles(icon, style);
         }
-        icon.into_any_element()
+        let any = icon.into_any_element();
+        if cfg!(feature = "automation") || ctx.events.contains("layout") {
+            crate::automation::with_bounds_tracking(ctx.id, any)
+        } else {
+            any
+        }
     }
 
     fn set_prop(&mut self, key: &str, value: serde_json::Value) {

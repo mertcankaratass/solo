@@ -619,10 +619,13 @@ pub(super) fn build_virtual_list(
     if let Some(style) = element.style.as_ref() {
         list = apply_styles(list, style);
     }
-    if estimated_height.is_none() && range.is_none() {
+    let track_bounds = cfg!(feature = "automation") || element.events.contains("layout");
+    if estimated_height.is_none() && range.is_none() && !track_bounds {
         return list.into_any_element();
     }
     VirtualListElement {
+        list_id,
+        track_bounds,
         list,
         state: list_state,
         estimated_height,
@@ -640,6 +643,8 @@ pub(super) fn build_virtual_list(
 ///
 /// A data-driven list also reports which items it needs after each layout.
 pub(super) struct VirtualListElement {
+    list_id: u64,
+    track_bounds: bool,
     list: gpui::List,
     state: gpui::ListState,
     estimated_height: Option<gpui::Pixels>,
@@ -750,6 +755,9 @@ impl gpui::Element for VirtualListElement {
         window: &mut gpui::Window,
         cx: &mut gpui::App,
     ) {
+        if self.track_bounds {
+            crate::automation::record_bounds(window, self.list_id, bounds);
+        }
         self.list
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
     }

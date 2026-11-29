@@ -309,6 +309,11 @@ impl CustomElement for AnchoredElement {
         if self.occlude {
             content = content.occlude();
         }
+        if cfg!(feature = "automation") || ctx.events.contains("layout") {
+            content = content
+                .relative()
+                .child(crate::automation::bounds_tracker(ctx.id));
+        }
         for child in ctx.children {
             content = content.child(child);
         }

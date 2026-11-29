@@ -198,6 +198,12 @@ first frame. `onScroll`
 is different: it is the raw wheel input. A header that follows a body
 through `onScrollChange` is drawn a frame behind it.
 
+**Layout measurement.** Pass `onLayout` to any element to receive its painted
+bounds (`x`, `y`, `width`, `height`) in window coordinates. It fires on the
+first painted frame and whenever the bounds change, at most once per frame,
+and works in release builds without automation enabled. Reacting to `onLayout`
+by changing layout takes effect on the following frame.
+
 **Syntax highlighting.** Tree-sitter highlighting for `code`, `diff` and
 markdown code blocks is opt-in: build `@solo/native` with a `syntax-*`
 feature (`syntax-all` adds every grammar, about 8 MB). Without one, code

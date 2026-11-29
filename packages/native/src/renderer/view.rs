@@ -42,6 +42,23 @@ fn scroll_change_reporter(cx: &mut gpui::Context<SoloView>) -> impl gpui::IntoEl
         .h(gpui::px(0.0))
 }
 
+/// Reports painted bounds for every element listening to `layout` whose bounds
+/// changed since the previous frame. Deferred at max priority so deferred
+/// overlays like `<anchored>` have already recorded their bounds too.
+fn layout_reporter(cx: &mut gpui::Context<SoloView>) -> impl gpui::IntoElement {
+    use gpui::Styled as _;
+    let report = cx.processor(|view: &mut SoloView, _: (), window, _| {
+        view.report_layout_changes(window);
+    });
+    gpui::deferred(
+        gpui::canvas(|_, _, _| (), move |_, _, window, cx| report((), window, cx))
+            .absolute()
+            .w(gpui::px(0.0))
+            .h(gpui::px(0.0)),
+    )
+    .with_priority(usize::MAX)
+}
+
 /// Scroll a retained child into view using its painted bounds.
 ///
 /// GPUI's `ScrollHandle::scroll_to_item` only tracks layout children that its
@@ -685,6 +702,23 @@ impl SoloView {
         self.reported_scrolls = reported;
     }
 
+    /// Emit `layout` for each element in this window whose painted bounds
+    /// changed since the previous frame. Runs once per frame at paint.
+    fn report_layout_changes(&self, window: &gpui::Window) {
+        let changed = {
+            let tree = self.tree.lock().unwrap();
+            crate::automation::take_changed_layouts(window, &tree)
+        };
+        for (id, bounds) in changed {
+            emit_event_full(&self.event_callback, id, "layout", |payload| {
+                payload.x = Some(bounds.x);
+                payload.y = Some(bounds.y);
+                payload.width = Some(bounds.width);
+                payload.height = Some(bounds.height);
+            });
+        }
+    }
+
     pub(crate) fn scroll_offset(&self, id: u64) -> Option<[f64; 2]> {
         self.virtual_list_offset(id).or_else(|| {
             let offset = match self.scroll_handles.get(&id) {
@@ -996,6 +1030,7 @@ impl gpui::Render for SoloView {
                 .child(crate::automation::bounds_frame_reset())
                 .child(result)
                 .child(scroll_change_reporter(cx))
+                .child(layout_reporter(cx))
                 .into_any_element()
         };
 
@@ -1139,5 +1174,211 @@ mod tests {
         view.clear_pending_close();
         assert!(view.remove_tab(9));
         assert!(!view.pending_close_complete());
+    }
+
+    #[gpui::test]
+    fn on_layout_reports_on_mount_resize_and_stops_on_unmount(cx: &mut gpui::TestAppContext) {
+        use crate::{EventCallback, EventPayload, StyleDesc};
+        use gpui::AppContext as _;
+
+        let tree = Arc::new(std::sync::Mutex::new(RetainedTree::new()));
+        {
+            let mut t = tree.lock().unwrap();
+            t.create_element(1, "div".to_string());
+            t.create_element(2, "div".to_string());
+            t.append_child(1, 2);
+            t.set_style(
+                2,
+                StyleDesc {
+                    width: Some(crate::style::DimensionValue::Percentage(0.5)),
+                    height: Some(crate::style::DimensionValue::Pixels(80.0)),
+                    margin_left: Some(20.0),
+                    margin_top: Some(10.0),
+                    ..Default::default()
+                },
+            );
+            t.set_event_listener(2, "layout".to_string(), true);
+            t.set_root(1);
+        }
+
+        let events: Arc<std::sync::Mutex<Vec<EventPayload>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let callback: EventCallback = Arc::new(move |payload| {
+            captured.lock().unwrap().push(payload);
+        });
+
+        let window = cx.add_window({
+            let tree = tree.clone();
+            move |_, _| {
+                SoloView::new(
+                    tree.clone(),
+                    Some(callback.clone()),
+                    "Layout Test".to_string(),
+                    Arc::new(parking_lot::Mutex::new(SelectionState::default())),
+                )
+            }
+        });
+        let window = gpui::AnyWindowHandle::from(window);
+
+        let initial_width = cx
+            .update_window(window, |_, window, cx| {
+                let w = f64::from(f32::from(window.viewport_size().width));
+                window.draw(cx).clear(cx);
+                w
+            })
+            .unwrap();
+
+        // 1. Mount: exactly one layout event with painted bounds.
+        {
+            let mut log = events.lock().unwrap();
+            assert_eq!(log.len(), 1, "expected 1 layout event on mount, got {:?}", *log);
+            assert_eq!(log[0].element_id, 2.0);
+            assert_eq!(log[0].event_type, "layout");
+            assert_eq!(log[0].x, Some(20.0));
+            assert_eq!(log[0].y, Some(10.0));
+            assert_eq!(log[0].width, Some(initial_width * 0.5));
+            assert_eq!(log[0].height, Some(80.0));
+            log.clear();
+        }
+
+        // 2. Unchanged frame: no layout event.
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "unchanged frame must not emit layout events"
+        );
+
+        // 3. Resize window: exactly one layout event with new width.
+        let resized_width = initial_width + 200.0;
+        cx.update_window(window, |_, window, cx| {
+            window.resize(gpui::size(gpui::px(resized_width as f32), gpui::px(400.0)));
+            window.bounds_changed(cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        {
+            let mut log = events.lock().unwrap();
+            assert_eq!(log.len(), 1, "expected 1 layout event after resize, got {:?}", *log);
+            assert_eq!(log[0].width, Some(resized_width * 0.5));
+            assert_eq!(log[0].height, Some(80.0));
+            log.clear();
+        }
+
+        // 4. Unmount element: no layout event.
+        {
+            let mut t = tree.lock().unwrap();
+            t.remove_child(1, 2);
+            t.destroy_element(2);
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "unmounted element must not emit layout events"
+        );
+
+        crate::renderer::forget_window_state(window.window_id());
+    }
+
+    #[gpui::test]
+    fn on_layout_isolates_windows_and_cleans_up_on_forget(cx: &mut gpui::TestAppContext) {
+        use crate::{EventCallback, EventPayload, StyleDesc};
+        use gpui::AppContext as _;
+
+        let tree = Arc::new(std::sync::Mutex::new(RetainedTree::new()));
+        {
+            let mut t = tree.lock().unwrap();
+            t.create_element(1, "div".to_string());
+            t.create_element(2, "div".to_string());
+            t.append_child(1, 2);
+            t.set_style(
+                2,
+                StyleDesc {
+                    width: Some(crate::style::DimensionValue::Pixels(120.0)),
+                    height: Some(crate::style::DimensionValue::Pixels(40.0)),
+                    ..Default::default()
+                },
+            );
+            t.set_event_listener(2, "layout".to_string(), true);
+            t.set_root(1);
+
+            t.create_element(10, "div".to_string());
+            t.create_element(11, "div".to_string());
+            t.append_child(10, 11);
+            t.set_style(
+                11,
+                StyleDesc {
+                    width: Some(crate::style::DimensionValue::Pixels(240.0)),
+                    height: Some(crate::style::DimensionValue::Pixels(60.0)),
+                    ..Default::default()
+                },
+            );
+            t.set_event_listener(11, "layout".to_string(), true);
+            t.add_window_root(10).unwrap();
+        }
+
+        let events: Arc<std::sync::Mutex<Vec<EventPayload>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let callback: EventCallback = Arc::new(move |payload| {
+            captured.lock().unwrap().push(payload);
+        });
+
+        let win_a = gpui::AnyWindowHandle::from(cx.add_window({
+            let tree = tree.clone();
+            let cb = callback.clone();
+            move |_, _| {
+                SoloView::new(
+                    tree.clone(),
+                    Some(cb.clone()),
+                    "Win A".to_string(),
+                    Arc::new(parking_lot::Mutex::new(SelectionState::default())),
+                )
+            }
+        }));
+        let win_b = gpui::AnyWindowHandle::from(cx.add_window({
+            let tree = tree.clone();
+            let cb = callback.clone();
+            move |_, _| {
+                let mut view = SoloView::new(
+                    tree.clone(),
+                    Some(cb.clone()),
+                    "Win B".to_string(),
+                    Arc::new(parking_lot::Mutex::new(SelectionState::default())),
+                );
+                view.tabs[0].root = Some(10);
+                view
+            }
+        }));
+
+        cx.update_window(win_a, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.update_window(win_b, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        {
+            let mut log = events.lock().unwrap();
+            assert_eq!(log.len(), 2);
+            assert_eq!(log[0].element_id, 2.0);
+            assert_eq!(log[0].width, Some(120.0));
+            assert_eq!(log[1].element_id, 11.0);
+            assert_eq!(log[1].width, Some(240.0));
+            log.clear();
+        }
+
+        // Forgetting window A clears its cached bounds without affecting window B.
+        crate::renderer::forget_window_state(win_a.window_id());
+        cx.update_window(win_b, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        assert!(events.lock().unwrap().is_empty());
+
+        // Drawing window A again reports again because its state was forgotten.
+        cx.update_window(win_a, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        assert_eq!(events.lock().unwrap().len(), 1);
+
+        crate::renderer::forget_window_state(win_a.window_id());
+        crate::renderer::forget_window_state(win_b.window_id());
     }
 }

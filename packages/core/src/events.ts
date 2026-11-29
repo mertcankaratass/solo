@@ -41,6 +41,8 @@ export const EVENT_PROPS = [
   // Scroll events
   ["onScroll", "scroll"],
   ["onScrollChange", "scrollChange"],
+  // Layout events
+  ["onLayout", "layout"],
 ] as const
 
 const EVENT_PROP_TO_TYPE = new Map<string, string>(

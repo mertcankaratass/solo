@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { wrapWithBatching } from "../batching.js"
+import { soloEventTypeForProp } from "../events.js"
 import {
   clearEventHandlers,
   handleSoloEvent,
@@ -144,5 +145,9 @@ describe("event registry", () => {
 
     handleSoloEvent({ elementId: 5, eventType: "click" } as any)
     expect(click).not.toHaveBeenCalled()
+  })
+
+  it("maps onLayout to the native layout event type", () => {
+    expect(soloEventTypeForProp("onLayout")).toBe("layout")
   })
 })
