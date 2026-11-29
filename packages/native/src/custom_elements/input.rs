@@ -151,10 +151,68 @@ fn single_line_text(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
+thread_local! {
+    /// The keystroke being dispatched. GPUI runs key bindings before key
+    /// listeners and never tells an action which key triggered it; an
+    /// editor's action handlers read this to let its `captureKeys` through.
+    static KEYSTROKE: RefCell<Option<gpui::Keystroke>> = const { RefCell::new(None) };
+    /// The focused editor captures the keystroke behind this Tab focus step.
+    static FOCUS_STEP_CAPTURED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn init(cx: &mut App) {
     let mut bindings = text_editor_bindings(INPUT_KEY_CONTEXT, false);
     bindings.extend(text_editor_bindings(TEXTAREA_KEY_CONTEXT, true));
     cx.bind_keys(bindings);
+    // Interceptors run before bindings; observers after a binding handles
+    // the key. A key that reaches the listeners is forgotten by the root's
+    // first key listener (`forget_keystroke`), so an action dispatched later
+    // from a menu or code never sees a stale key.
+    cx.intercept_keystrokes(|event, _window, _cx| {
+        KEYSTROKE.with(|current| *current.borrow_mut() = Some(event.keystroke.clone()));
+    })
+    .detach();
+    cx.observe_keystrokes(|_event, _window, _cx| forget_keystroke())
+        .detach();
+}
+
+/// The key being dispatched has reached the key listeners: every binding
+/// for it has run.
+pub(crate) fn forget_keystroke() {
+    KEYSTROKE.with(|current| current.borrow_mut().take());
+    FOCUS_STEP_CAPTURED.set(false);
+}
+
+/// Whether the focused editor captures the key behind this Tab focus step,
+/// so focus must stay where it is. Clears the flag.
+pub(crate) fn focus_step_captured() -> bool {
+    FOCUS_STEP_CAPTURED.replace(false)
+}
+
+/// Whether the app handles `keystroke` itself (`captureKeys`). The editor
+/// then leaves it alone and reports it through `keyDown`.
+fn captures(capture_keys: &[gpui::KeybindingKeystroke], keystroke: &gpui::Keystroke) -> bool {
+    capture_keys.iter().any(|target| keystroke.should_match(target))
+}
+
+/// Parses `captureKeys` entries; an entry that is not a chord is skipped.
+fn parse_capture_keys(value: &serde_json::Value) -> Vec<gpui::KeybindingKeystroke> {
+    let Some(entries) = value.as_array() else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let source = entry.as_str()?;
+            match crate::application_commands::parse_chord(source) {
+                Ok(keystroke) => Some(gpui::KeybindingKeystroke::from_keystroke(keystroke)),
+                Err(error) => {
+                    log::warn!("captureKeys: skipping {source:?}: {error}");
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 fn text_editor_bindings(context: &'static str, multiline: bool) -> Vec<KeyBinding> {
@@ -267,6 +325,8 @@ struct TextEditorElement {
     read_only: bool,
     min_rows: usize,
     max_rows: usize,
+    /// Keys the app handles itself; see `captures`.
+    capture_keys: Rc<[gpui::KeybindingKeystroke]>,
     /// Whether `value` changed since the editor last took it. Checked per
     /// render, so it must not cost a comparison of the whole text.
     value_changed: bool,
@@ -283,6 +343,7 @@ impl TextEditorElement {
             read_only: false,
             min_rows: 1,
             max_rows: if multiline { 10 } else { 1 },
+            capture_keys: Rc::from([]),
             value_changed: false,
             theme: Theme::dark(),
             state: None,
@@ -339,6 +400,7 @@ impl TextEditorElement {
                 cx.notify();
             }
             state.syntax_palette = self.theme.syntax.clone();
+            state.capture_keys = self.capture_keys.clone();
             if value_changed {
                 state.sync_prop_value(self.value.clone(), cx);
             }
@@ -408,6 +470,7 @@ impl CustomElement for TextEditorElement {
                     as usize
             }
             "theme" => self.theme = Theme::from_prop(Some(&value)),
+            "captureKeys" => self.capture_keys = parse_capture_keys(&value).into(),
             _ => {}
         }
     }
@@ -420,6 +483,7 @@ impl CustomElement for TextEditorElement {
             "minRows",
             "maxRows",
             "theme",
+            "captureKeys",
         ]
     }
 
@@ -684,6 +748,8 @@ struct TextEditorState {
     echoes: VecDeque<Vec<Edit>>,
     /// The selection the last `selectionChange` reported.
     reported_selection: Selection,
+    /// Keys the app handles itself (`captureKeys`).
+    capture_keys: Rc<[gpui::KeybindingKeystroke]>,
 }
 
 impl TextEditorState {
@@ -739,6 +805,35 @@ impl TextEditorState {
             highlight: Highlights::default(),
             echoes: VecDeque::new(),
             reported_selection: Selection::caret(cursor),
+            capture_keys: Rc::from([]),
+        }
+    }
+
+    fn captures_dispatched_key(&self) -> bool {
+        !self.capture_keys.is_empty()
+            && KEYSTROKE.with(|current| {
+                current.borrow().as_ref().is_some_and(|key| captures(&self.capture_keys, key))
+            })
+    }
+
+    fn mark_focus_step(&self, cx: &mut Context<Self>) {
+        if self.captures_dispatched_key() {
+            FOCUS_STEP_CAPTURED.set(true);
+        }
+        cx.propagate();
+    }
+
+    /// Wraps an action handler so a captured key passes through it to the
+    /// key listeners, which report it.
+    fn unless_captured<A: gpui::Action>(
+        handler: fn(&mut Self, &A, &mut Window, &mut Context<Self>),
+    ) -> impl Fn(&mut Self, &A, &mut Window, &mut Context<Self>) + 'static {
+        move |this, action, window, cx| {
+            if this.captures_dispatched_key() {
+                cx.propagate();
+            } else {
+                handler(this, action, window, cx);
+            }
         }
     }
 
@@ -2089,6 +2184,8 @@ impl gpui::Render for TextEditorState {
         let key_down_callback = self.callback.clone();
         let key_up_callback = self.callback.clone();
         let element_id = self.element_id;
+        let emits_key_down = self.emits_key_down;
+        let capture_keys = self.capture_keys.clone();
         div()
             .key_context(if self.multiline {
                 TEXTAREA_KEY_CONTEXT
@@ -2097,53 +2194,68 @@ impl gpui::Render for TextEditorState {
             })
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_up))
-            .on_action(cx.listener(Self::select_down))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::doc_start))
-            .on_action(cx.listener(Self::doc_end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::select_doc_start))
-            .on_action(cx.listener(Self::select_doc_end))
-            .on_action(cx.listener(Self::word_left))
-            .on_action(cx.listener(Self::word_right))
-            .on_action(cx.listener(Self::select_word_left))
-            .on_action(cx.listener(Self::select_word_right))
-            .on_action(cx.listener(Self::delete_word_left))
-            .on_action(cx.listener(Self::delete_word_right))
-            .on_action(cx.listener(Self::delete_to_line_start))
-            .on_action(cx.listener(Self::delete_to_line_end))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::undo))
-            .on_action(cx.listener(Self::redo))
-            .on_action(cx.listener(Self::newline))
-            .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::unless_captured(Self::backspace)))
+            .on_action(cx.listener(Self::unless_captured(Self::delete)))
+            .on_action(cx.listener(Self::unless_captured(Self::left)))
+            .on_action(cx.listener(Self::unless_captured(Self::right)))
+            .on_action(cx.listener(Self::unless_captured(Self::up)))
+            .on_action(cx.listener(Self::unless_captured(Self::down)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_left)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_right)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_up)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_down)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_all)))
+            .on_action(cx.listener(Self::unless_captured(Self::home)))
+            .on_action(cx.listener(Self::unless_captured(Self::end)))
+            .on_action(cx.listener(Self::unless_captured(Self::doc_start)))
+            .on_action(cx.listener(Self::unless_captured(Self::doc_end)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_home)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_end)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_doc_start)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_doc_end)))
+            .on_action(cx.listener(Self::unless_captured(Self::word_left)))
+            .on_action(cx.listener(Self::unless_captured(Self::word_right)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_word_left)))
+            .on_action(cx.listener(Self::unless_captured(Self::select_word_right)))
+            .on_action(cx.listener(Self::unless_captured(Self::delete_word_left)))
+            .on_action(cx.listener(Self::unless_captured(Self::delete_word_right)))
+            .on_action(cx.listener(Self::unless_captured(Self::delete_to_line_start)))
+            .on_action(cx.listener(Self::unless_captured(Self::delete_to_line_end)))
+            .on_action(cx.listener(Self::unless_captured(Self::copy)))
+            .on_action(cx.listener(Self::unless_captured(Self::cut)))
+            .on_action(cx.listener(Self::unless_captured(Self::paste)))
+            .on_action(cx.listener(Self::unless_captured(Self::undo)))
+            .on_action(cx.listener(Self::unless_captured(Self::redo)))
+            .on_action(cx.listener(Self::unless_captured(Self::newline)))
+            .on_action(cx.listener(Self::unless_captured(Self::submit)))
+            // Tab focus navigation is the window's; the root's handler leaves
+            // focus here when this editor captures the key.
+            .on_action(cx.listener(|this, _: &crate::renderer::FocusNext, _, cx| {
+                this.mark_focus_step(cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::renderer::FocusPrevious, _, cx| {
+                this.mark_focus_step(cx)
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll(cx.listener(Self::on_scroll_wheel))
-            .when(self.emits_key_down, move |editor| {
-                editor.on_key_down(move |event, _window, _cx| {
-                    emit_event_full(&key_down_callback, element_id, "keyDown", |payload| {
-                        payload.key = Some(event.keystroke.key.clone());
-                        payload.key_char = event.keystroke.key_char.clone();
-                        payload.is_held = Some(event.is_held);
-                        payload.modifiers = Some(event.keystroke.modifiers.into());
-                    });
+            .when(emits_key_down || !capture_keys.is_empty(), move |editor| {
+                editor.on_key_down(move |event, _window, cx| {
+                    if emits_key_down {
+                        emit_event_full(&key_down_callback, element_id, "keyDown", |payload| {
+                            payload.key = Some(event.keystroke.key.clone());
+                            payload.key_char = event.keystroke.key_char.clone();
+                            payload.is_held = Some(event.is_held);
+                            payload.modifiers = Some(event.keystroke.modifiers.into());
+                        });
+                    }
+                    // A captured key goes no further: no text input, and no
+                    // ancestor's key listener.
+                    if captures(&capture_keys, &event.keystroke) {
+                        cx.stop_propagation();
+                    }
                 })
             })
             .when(self.emits_key_up, move |editor| {

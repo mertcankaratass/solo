@@ -4,6 +4,7 @@
 import { createSignal } from "solid-js"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { EventPayload } from "@solo/native"
+import { flushMutations } from "../runtime.js"
 import { createSolidNativeTestRoot, hasNativeTestRenderer } from "../testing.js"
 import type { SolidNativeTestRoot } from "../testing.js"
 import type { TextareaController } from "../textarea.js"
@@ -781,5 +782,106 @@ describeNative("native text editors", () => {
     testRoot.renderer.nativeSimulateKeyDown(input.id, "a")
 
     expect(testRoot.getAllText()).toContain("Events: 1/1")
+  })
+
+  describe("captureKeys", () => {
+    function capturing(captureKeys: string[] | undefined) {
+      let editor!: TextareaController
+      const keys: string[] = []
+      const submits: string[] = []
+      testRoot.render(() => (
+        <View style={{ width: 400, height: 200 }}>
+          <textarea
+            ref={(controller) => (editor = controller)}
+            value={"ab\ncd"}
+            minRows={4}
+            captureKeys={captureKeys}
+            style={{ width: 300 }}
+            onKeyDown={(event: EventPayload) => keys.push(event.key!)}
+            onSubmit={(event: EventPayload) => submits.push(event.value ?? "")}
+          />
+        </View>
+      ))
+      const id = testRoot.findByType("textarea")[0]!.id
+      // Caret at the end of the first line.
+      editor.setSelections([{ anchor: 2, head: 2 }])
+      const press = (keystrokes: string) => testRoot.nativeSimulateKeystrokes(id, keystrokes)
+      return { editor, keys, submits, press, type: (keystrokes: string) => testRoot.simulateKeystrokes(keystrokes) }
+    }
+
+    it("reports captured keys instead of acting on them", () => {
+      const { editor, keys, submits, press, type } = capturing([
+        "up",
+        "down",
+        "enter",
+        "tab",
+        "escape",
+        "ctrl-space",
+      ])
+      press("down up enter tab escape ctrl-space")
+
+      expect(keys).toEqual(["down", "up", "enter", "tab", "escape", "space"])
+      expect(submits).toEqual([])
+      expect(editor.getText()).toBe("ab\ncd")
+      expect(editor.getSelections()).toEqual([{ anchor: 2, head: 2 }])
+
+      // Tab left focus in the editor: typing still reaches it.
+      type("x")
+      expect(editor.getText()).toBe("abx\ncd")
+    })
+
+    it("leaves keys it does not capture to the editor", () => {
+      const { editor, submits, press } = capturing(["enter"])
+      press("shift-enter")
+      expect(editor.getText()).toBe("ab\n\ncd")
+      press("down")
+      expect(editor.getSelections()).toEqual([{ anchor: 4, head: 4 }])
+      expect(submits).toEqual([])
+    })
+
+    it("keeps a captured key from its ancestors", () => {
+      const outer: string[] = []
+      const inner: string[] = []
+      testRoot.render(() => (
+        <View onKeyDown={(event: EventPayload) => outer.push(event.key!)}>
+          <textarea
+            value=""
+            captureKeys={["escape"]}
+            style={{ width: 300 }}
+            onKeyDown={(event: EventPayload) => inner.push(event.key!)}
+          />
+        </View>
+      ))
+      const id = testRoot.findByType("textarea")[0]!.id
+      testRoot.nativeSimulateKeystrokes(id, "escape f1")
+      expect(inner).toEqual(["escape", "f1"])
+      expect(outer).toEqual(["f1"])
+    })
+
+    it("acts on keys again once they are no longer captured", () => {
+      const [capture, setCapture] = createSignal<string[]>(["enter", "down"])
+      let editor!: TextareaController
+      const submits: string[] = []
+      testRoot.render(() => (
+        <textarea
+          ref={(controller) => (editor = controller)}
+          value={"ab\ncd"}
+          captureKeys={capture()}
+          style={{ width: 300 }}
+          onSubmit={(event: EventPayload) => submits.push(event.value ?? "")}
+        />
+      ))
+      const id = testRoot.findByType("textarea")[0]!.id
+      editor.setSelections([{ anchor: 0, head: 0 }])
+      testRoot.nativeSimulateKeystrokes(id, "down enter")
+      expect(submits).toEqual([])
+      expect(editor.getSelections()).toEqual([{ anchor: 0, head: 0 }])
+
+      setCapture([])
+      flushMutations()
+      testRoot.nativeSimulateKeystrokes(id, "down enter")
+      expect(submits).toEqual(["ab\ncd"])
+      expect(editor.getSelections()).toEqual([{ anchor: 3, head: 3 }])
+    })
   })
 })

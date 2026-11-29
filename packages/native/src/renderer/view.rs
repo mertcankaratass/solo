@@ -1190,6 +1190,8 @@ impl gpui::Render for SoloView {
             gpui::div()
                 .size_full()
                 .capture_key_down(cx.listener(|view, event, window, cx| {
+                    // Every binding for this key has run.
+                    crate::custom_elements::input::forget_keystroke();
                     // An open context menu owns navigation keys before any
                     // shortcut or focused input sees them.
                     #[cfg(all(not(target_os = "macos"), ui_thread))]
@@ -1200,11 +1202,20 @@ impl gpui::Render for SoloView {
                     crate::application_commands::dispatch_shortcut(event, view, window, cx);
                 }))
                 .on_action(cx.listener(|view, _: &FocusNext, window, cx| {
+                    // The focused editor reports the key instead.
+                    if crate::custom_elements::input::focus_step_captured() {
+                        cx.propagate();
+                        return;
+                    }
                     if !view.focus_step_in_trap(true, window, cx) {
                         window.focus_next(cx);
                     }
                 }))
                 .on_action(cx.listener(|view, _: &FocusPrevious, window, cx| {
+                    if crate::custom_elements::input::focus_step_captured() {
+                        cx.propagate();
+                        return;
+                    }
                     if !view.focus_step_in_trap(false, window, cx) {
                         window.focus_prev(cx);
                     }

@@ -51,6 +51,32 @@ frame, after layout:
 | `revision` | The revision the offsets refer to. |
 | `caret` | `{ x, y, height }` of the primary caret as drawn, in window coordinates. Absent before the first layout. |
 
+## Keys
+
+The editor handles its own keys: arrows, Home and End move the caret, and
+the usual chords select, delete words, copy, paste, undo and redo. Enter
+fires `onSubmit`; in a `<textarea>`, Shift+Enter inserts a newline. Tab and
+Shift+Tab move focus to the next and previous focusable element.
+
+`onKeyDown` sees a key only when the editor does nothing with it, such as
+Escape or a function key. To take a key the editor uses, for example while
+the app shows a completion list, list it in `captureKeys`:
+
+```tsx
+<textarea
+  captureKeys={completions.open() ? ["up", "down", "enter", "tab", "escape"] : []}
+  onKeyDown={(event) => completions.handleKey(event.key!)}
+/>
+```
+
+A captured key does nothing in the editor: no caret move, newline, submit,
+focus step or typed text. `onKeyDown` reports it, and it goes no further, so
+an ancestor's `onKeyDown`, such as a `Dialog` closing on Escape, does not see
+it. Entries are spelled like [application command](application-commands.md)
+shortcuts and match their exact modifiers: `"enter"` leaves `shift-enter` to
+the editor. An enabled application command with the same shortcut still runs
+first.
+
 ## The controller
 
 The `ref` of an `<input>` or `<textarea>` is a `TextareaController`. Its

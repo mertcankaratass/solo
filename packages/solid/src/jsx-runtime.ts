@@ -175,6 +175,14 @@ export interface ScrollableProps extends SoloIntrinsicProps {
 export interface TextEditorProps extends SoloIntrinsicProps {
   /** Stable controller for the mounted editor. */
   ref?: (controller: TextareaController) => void
+  /**
+   * Keys the app handles itself, e.g. `["up", "down", "enter", "tab",
+   * "escape"]` while a completion list is open. The editor leaves them
+   * alone (no caret move, newline, submit, focus step or typed text) and
+   * reports them through `onKeyDown`. Spelled like command shortcuts; each
+   * entry matches its exact modifiers, so `"enter"` leaves `shift-enter`.
+   */
+  captureKeys?: string[]
 }
 
 /// `<data-grid>`: the native grid behind `DataGrid`, which maps its events

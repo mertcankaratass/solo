@@ -94,14 +94,8 @@ pub(crate) fn parse_application_commands(json: &str) -> Result<Vec<ParsedApplica
     Ok(parsed)
 }
 
-fn parse_application_shortcut(source: &str) -> Result<Keystroke> {
-    if source.split_whitespace().count() != 1 {
-        return Err(Error::from_reason(format!(
-            "Application command shortcut {:?} must be a single chord",
-            source
-        )));
-    }
-
+/// Parses one chord as Solo spells it, e.g. `cmd-enter` or `option-up`.
+pub(crate) fn parse_chord(source: &str) -> std::result::Result<Keystroke, gpui::InvalidKeystrokeError> {
     // `cmd` is the portable spelling of the primary command modifier: Command
     // on macOS and Control on Linux, like GPUI's `secondary`. Leaving it to
     // GPUI's parser would make it mean the Super key on Linux, where desktops
@@ -120,7 +114,18 @@ fn parse_application_shortcut(source: &str) -> Result<Keystroke> {
         })
         .collect::<Vec<_>>()
         .join("-");
-    let keystroke = Keystroke::parse_with_os(&normalized, crate::HOST_OS).map_err(|error| {
+    Keystroke::parse_with_os(&normalized, crate::HOST_OS)
+}
+
+fn parse_application_shortcut(source: &str) -> Result<Keystroke> {
+    if source.split_whitespace().count() != 1 {
+        return Err(Error::from_reason(format!(
+            "Application command shortcut {:?} must be a single chord",
+            source
+        )));
+    }
+
+    let keystroke = parse_chord(source).map_err(|error| {
         Error::from_reason(format!(
             "Invalid application command shortcut {source:?}: {error}"
         ))
