@@ -24,6 +24,13 @@ export interface ViewProps {
   onMouseEnter?: (event: EventPayload) => void
   onMouseLeave?: (event: EventPayload) => void
   /**
+   * After a left-button press on this element, its `onMouseMove` and
+   * `onMouseUp` keep firing wherever the pointer goes, even outside the
+   * window, until the button is released. For sliders, splitters and other
+   * drag handles.
+   */
+  pointerCapture?: boolean
+  /**
    * The view can be dragged inside the app. A translucent copy of its box
    * follows the pointer, carrying `dragData` to the targets as `data`.
    */

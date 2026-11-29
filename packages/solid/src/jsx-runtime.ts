@@ -34,6 +34,13 @@ export interface SoloIntrinsicProps {
    */
   onFileDrop?: (event: EventPayload) => void
   /**
+   * After a left-button press on this element, its `onMouseMove` and
+   * `onMouseUp` keep firing wherever the pointer goes, even outside the
+   * window, until the button is released. For sliders, splitters and other
+   * drag handles.
+   */
+  pointerCapture?: boolean
+  /**
    * In-app drag and drop. A `draggable` element can be dragged with the
    * mouse; while it moves, a translucent copy of its box follows the pointer.
    * `dragData` is the value it carries, delivered as `data` to the targets.

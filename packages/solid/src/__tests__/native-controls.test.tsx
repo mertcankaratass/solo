@@ -185,6 +185,20 @@ describeNative("form controls (#182)", () => {
     const calls = onChange.mock.calls.length
     testRoot.renderer.nativeSimulateMouseMove(bounds.x + 8 + 200 * 0.9, y)
     expect(onChange).toHaveBeenCalledTimes(calls)
+
+    // The drag keeps going once the pointer leaves the slider, and the
+    // release outside it still ends the drag.
+    testRoot.renderer.nativeSimulateMouseDown(bounds.x + 8 + 200 * 0.5, y)
+    expect(onChange).toHaveBeenLastCalledWith(50)
+    testRoot.renderer.nativeSimulateMouseMove(bounds.x + bounds.width + 100, y + 80, 0)
+    expect(onChange).toHaveBeenLastCalledWith(100)
+    testRoot.renderer.nativeSimulateMouseMove(bounds.x + 8 + 200 * 0.2, y + 80, 0)
+    expect(onChange).toHaveBeenLastCalledWith(20)
+    testRoot.renderer.nativeSimulateMouseUp(bounds.x + 8 + 200 * 0.2, y + 80)
+    const released = onChange.mock.calls.length
+    testRoot.renderer.nativeSimulateMouseMove(bounds.x + 8 + 200 * 0.8, y, 0)
+    testRoot.renderer.nativeSimulateMouseMove(bounds.x + 8 + 200 * 0.8, y + 80, 0)
+    expect(onChange).toHaveBeenCalledTimes(released)
   })
 
   // GPUI reports focus only in an active window, and the offscreen test
@@ -301,6 +315,36 @@ describeNative("form controls (#182)", () => {
     // With the dialog gone, Tab leaves the opener as usual.
     testRoot.renderer.simulateKeystrokes("tab")
     expect(focused()).toBe("outside")
+  })
+
+  it("Select inside a Dialog picks below the panel, and Escape closes only the list", async () => {
+    const options = Array.from({ length: 10 }, (_, index) => ({ value: index, label: `Option ${index}` }))
+    const [open, setOpen] = createSignal(true)
+    const [value, setValue] = createSignal(0)
+    const onChange = vi.fn((next: number) => setValue(next))
+    await mount(() => (
+      <Dialog open={open()} onOpenChange={setOpen} testId="dialog">
+        <Select options={options} value={value()} onChange={onChange} testId="select" />
+      </Dialog>
+    ))
+    const select = app.getByTestId("select")
+
+    await select.click()
+    const panel = await app.getByTestId("dialog").bounds()
+    const last = await app.getByTestId("select-option-9").bounds()
+    expect(last.y).toBeGreaterThan(panel.y + panel.height)
+    await app.getByTestId("select-option-9").click()
+    expect(onChange).toHaveBeenLastCalledWith(9)
+    expect(await exists("select-list")).toBe(false)
+    expect(open()).toBe(true)
+
+    await select.press("space")
+    expect(await exists("select-list")).toBe(true)
+    await select.press("escape")
+    expect(await exists("select-list")).toBe(false)
+    expect(open()).toBe(true)
+    await select.press("escape")
+    expect(open()).toBe(false)
   })
 
   it("Dialog dims the whole window and closes on a click outside its panel", async () => {

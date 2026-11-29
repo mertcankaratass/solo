@@ -40,6 +40,9 @@ pub(crate) struct Inherited {
     pub selectable: bool,
     /// Selection wash colour for this subtree.
     pub selection_wash: gpui::Hsla,
+    /// Inside an element playing its motion `exit`: the subtree still paints
+    /// but takes no pointer input, so what is behind it gets the pointer.
+    pub inert: bool,
 }
 
 impl Inherited {
@@ -49,6 +52,7 @@ impl Inherited {
         Self {
             selectable: true,
             selection_wash: wash,
+            inert: false,
         }
     }
 
@@ -122,6 +126,10 @@ pub(crate) fn build_element(
     // elements see the same cascade.
     let parent_inherited = ctx.inherited;
     ctx.inherited = parent_inherited.descend(style);
+    if element.exiting {
+        ctx.inherited.inert = true;
+        ctx.inherited.selectable = false;
+    }
 
     let built = match element.element_type.as_str() {
         "div" => {
@@ -178,6 +186,96 @@ pub(crate) fn build_element(
 thread_local! {
     /// The drag region the left button went down on, until the pointer moves.
     static PRESSED_DRAG_REGION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// The `pointerCapture` element the left button went down on, and
+    /// whether the button has gone up since. It gets every mouse move and the
+    /// mouse up, wherever the pointer is. The capture ends on the next move
+    /// after the release, so the element's own mouse-up listener, which may
+    /// run after the window's, still stands down for that release.
+    static POINTER_CAPTURE: std::cell::Cell<Option<(u64, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+fn is_captured(id: u64) -> bool {
+    POINTER_CAPTURE.get().is_some_and(|(captured, _)| captured == id)
+}
+
+/// `pointerCapture`: once the left button goes down on the element, its
+/// `mouseMove` and `mouseUp` fire wherever the pointer goes until the button
+/// is released, as DOM `setPointerCapture` does. GPUI's element listeners only
+/// fire over the element, so a window listener delivers them meanwhile and
+/// the element's own listeners stand down.
+fn pointer_capture(
+    el: gpui::Stateful<gpui::Div>,
+    element: &crate::retained_tree::RetainedElement,
+    callback: &Option<EventCallback>,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::prelude::*;
+    use gpui::{DispatchPhase, MouseButton, MouseMoveEvent, MouseUpEvent};
+
+    if element.custom_props.get("pointerCapture").and_then(|v| v.as_bool()) != Some(true) {
+        return el;
+    }
+    let id = element.id;
+    let moves = element.events.contains("mouseMove");
+    let ups = element.events.contains("mouseUp");
+    let callback = callback.clone();
+    el.on_mouse_down(MouseButton::Left, move |_event, _window, _cx| {
+        POINTER_CAPTURE.set(Some((id, false)));
+    })
+    .child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let move_callback = callback.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, _cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    match POINTER_CAPTURE.get() {
+                        Some((captured, released)) if captured == id => {
+                            // A move without the button ends the capture: the
+                            // release came, or happened outside every window.
+                            if released || event.pressed_button != Some(MouseButton::Left) {
+                                POINTER_CAPTURE.set(None);
+                                return;
+                            }
+                        }
+                        _ => return,
+                    }
+                    if moves {
+                        emit_event_full(&move_callback, id, "mouseMove", |p| {
+                            let (x, y) = point_to_xy(event.position);
+                            p.x = Some(x);
+                            p.y = Some(y);
+                            p.modifiers = Some(event.modifiers.into());
+                            p.pressed_button = event.pressed_button.map(mouse_button_to_u32);
+                        });
+                    }
+                });
+                let up_callback = callback.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, _cx| {
+                    if phase != DispatchPhase::Bubble
+                        || event.button != MouseButton::Left
+                        || POINTER_CAPTURE.get() != Some((id, false))
+                    {
+                        return;
+                    }
+                    POINTER_CAPTURE.set(Some((id, true)));
+                    if ups {
+                        emit_event_full(&up_callback, id, "mouseUp", |p| {
+                            let (x, y) = point_to_xy(event.position);
+                            p.x = Some(x);
+                            p.y = Some(y);
+                            p.button = Some(mouse_button_to_u32(event.button));
+                            p.click_count = Some(event.click_count as u32);
+                            p.modifiers = Some(event.modifiers.into());
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0(),
+    )
 }
 
 /// An app-drawn titlebar, as Zed's own: dragging moves the window, a
@@ -303,10 +401,11 @@ pub(crate) fn build_div(
         // GPUI's .hover() and .active() take a closure that receives a
         // StyleRefinement and returns it with modifications. Since
         // StyleRefinement implements Styled, we can reuse apply_styles().
-        if let Some(ref hover_style) = style.hover {
+        let inert = ctx.inherited.inert;
+        if let Some(hover_style) = style.hover.as_ref().filter(|_| !inert) {
             el = el.hover(|refinement| apply_styles(refinement, hover_style));
         }
-        if let Some(ref active_style) = style.active {
+        if let Some(active_style) = style.active.as_ref().filter(|_| !inert) {
             el = el.active(|refinement| apply_styles(refinement, active_style));
         }
         if let Some(ref focus_style) = style.focus {
@@ -322,7 +421,7 @@ pub(crate) fn build_div(
             el = el.drag_over::<gpui::ExternalPaths>(move |_, _, _, _| refinement.clone());
         }
 
-        if crate::style::should_occlude(style) {
+        if !inert && crate::style::should_occlude(style) {
             // BlockMouse (occlude) stops the hit test. The parent scroller
             // then never sees the wheel. In-flow fills must use
             // BlockMouseExceptScroll. Keep occlude for overlays that steal
@@ -462,6 +561,7 @@ pub(crate) fn build_div(
         el = window_drag_region(el, element.id);
     }
     el = crate::drag::wire(el, element, style, ctx.event_callback);
+    el = pointer_capture(el, element, ctx.event_callback);
 
     // Wire up events.
     // Some events (on_hover, on_click) require a stateful element (.id()),
@@ -516,6 +616,9 @@ pub(crate) fn build_div(
                 ] {
                     let callback = callback.clone();
                     el = el.on_mouse_up(button, move |mouse_event, _window, _cx| {
+                        if button == gpui::MouseButton::Left && is_captured(id) {
+                            return;
+                        }
                         emit_event_full(&callback, id, "mouseUp", |p| {
                             let (x, y) = point_to_xy(mouse_event.position);
                             p.x = Some(x);
@@ -531,6 +634,9 @@ pub(crate) fn build_div(
             // ── Mouse move ───────────────────────────────────────
             "mouseMove" => {
                 el = el.on_mouse_move(move |mouse_event, _window, _cx| {
+                    if is_captured(id) {
+                        return;
+                    }
                     emit_event_full(&callback, id, "mouseMove", |p| {
                         let (x, y) = point_to_xy(mouse_event.position);
                         p.x = Some(x);

@@ -10,8 +10,8 @@
 
 import type { EventPayload } from "@solo/native"
 import type { SoloTheme, StyleDesc } from "@solo/core"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import type { Accessor } from "solid-js"
+import { createContext, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
+import type { Accessor, Element as SolidElement } from "solid-js"
 import { createComponent, universal } from "./runtime.js"
 import type { SoloSolidNode } from "./runtime.js"
 import { createSystemAppearance } from "./system-appearance.js"
@@ -155,6 +155,52 @@ function pointerLayer(handlers: Record<string, unknown>): SoloSolidNode {
     style: { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none" },
   })
 }
+
+/// A floating surface that closes on Escape or a click outside it: a Popover
+/// or Dialog panel, or a Select list. Surfaces opened inside it report to it,
+/// so a click in one that reaches past its bounds is not outside it, and the
+/// Escape that closes the innermost one closes nothing else.
+interface Layer {
+  /** Bounds of the surfaces open inside this one. */
+  nested: Set<Accessor<Bounds | undefined>>
+  /** One inside this layer took the Escape key down that is bubbling now. */
+  escapeTaken: boolean
+}
+
+// `null` outside any layer: a default-less context throws when unprovided.
+const LayerContext = createContext<Layer | null>(null)
+
+const newLayer = (): Layer => ({ nested: new Set(), escapeTaken: false })
+
+/// Call while a surface is open, in the scope that closing disposes.
+function reportOpen(parent: Layer | null, bounds: Accessor<Bounds | undefined>) {
+  if (parent === null) return
+  parent.nested.add(bounds)
+  onCleanup(() => parent.nested.delete(bounds))
+}
+
+/// Whether an Escape bubbling through `layer` should close it. Key events
+/// reach the innermost listener first, so a surface inside it closes first
+/// and marks the key taken; the mark travels up with the key.
+function escapeCloses(layer: Layer, parent: Layer | null): boolean {
+  if (parent !== null) parent.escapeTaken = true
+  if (!layer.escapeTaken) return true
+  layer.escapeTaken = false
+  return false
+}
+
+/// A mouse down outside `bounds` and every surface open inside the layer.
+const outside = (layer: Layer, bounds: Bounds | undefined, event: EventPayload) =>
+  !contains(bounds, event) && ![...layer.nested].some((nested) => contains(nested(), event))
+
+/// `children` with `layer` as the surface they open inside.
+const inLayer = (layer: Layer, children: () => unknown) =>
+  createComponent(LayerContext, {
+    value: layer,
+    get children() {
+      return children() as SolidElement
+    },
+  })
 
 interface ControlProps {
   /** Merged over the control's root style. */
@@ -390,7 +436,11 @@ export function Select<T>(props: SelectProps<T>): SoloSolidNode {
   const [open, setOpen] = createSignal(false)
   const [active, setActive] = createSignal(0)
   const [trigger, setTrigger] = createSignal<Bounds>()
-  const [listBounds, setListBounds] = createSignal<Bounds>()
+  // Read only by event handlers, and plain so the next event in the same
+  // drain sees it: a signal write commits at the next flush.
+  let listBounds: Bounds | undefined
+  const parent = useContext(LayerContext)
+  const layer = newLayer()
   const selectedIndex = () => props.options.findIndex((option) => option.value === props.value)
   const show = () => {
     setActive(Math.max(0, selectedIndex()))
@@ -413,15 +463,18 @@ export function Select<T>(props: SelectProps<T>): SoloSolidNode {
     else if (key === "home") setActive(0)
     else if (key === "end") setActive(last)
     else if (key === "enter" || key === "space") pick(active())
-    else if (key === "escape" || key === "tab") setOpen(false)
+    else if (key === "escape") {
+      if (escapeCloses(layer, parent)) setOpen(false)
+    } else if (key === "tab") setOpen(false)
   }
 
-  const list = () =>
-    h("anchored", {
+  const list = () => {
+    reportOpen(parent, () => listBounds)
+    return h("anchored", {
       side: "bottom",
       align: "start",
       gap: 4,
-      onLayout: (event: EventPayload) => setListBounds(boundsOf(event)),
+      onLayout: (event: EventPayload) => (listBounds = boundsOf(event)),
       get style(): StyleDesc {
         const p = palette()
         return {
@@ -442,7 +495,7 @@ export function Select<T>(props: SelectProps<T>): SoloSolidNode {
         // Also fires over the filled rows, which block this element; and
         // the trigger toggles on its own mouse down.
         onMouseDownOutside: (event: EventPayload) => {
-          if (!contains(listBounds(), event) && !contains(trigger(), event)) setOpen(false)
+          if (!contains(listBounds, event) && !contains(trigger(), event)) setOpen(false)
         },
         children: createComponent(ForEach, {
           get each() {
@@ -490,6 +543,7 @@ export function Select<T>(props: SelectProps<T>): SoloSolidNode {
         }),
       }),
     })
+  }
 
   return h("div", {
     tabIndex: 0,
@@ -611,6 +665,8 @@ export function Slider(props: SliderProps): SoloSolidNode {
       }
     },
     onLayout: (event: EventPayload) => setBounds(boundsOf(event)),
+    // A drag keeps moving the value after the pointer leaves the slider.
+    pointerCapture: true,
     onMouseDown: (event: EventPayload) => {
       if (event.button !== 0) return
       dragging = true
@@ -786,13 +842,15 @@ export interface PopoverProps extends ControlProps {
 export function Popover(props: PopoverProps): SoloSolidNode {
   const palette = createPalette(() => props.theme)
   const [trigger, setTrigger] = createSignal<Bounds>()
-  const [panel, setPanel] = createSignal<Bounds>()
+  let panel: Bounds | undefined
+  const parent = useContext(LayerContext)
+  const layer = newLayer()
   const close = () => props.onOpenChange?.(false)
   const toggleOpen = () => props.onOpenChange?.(!props.open)
   return h("div", {
     style: { display: "flex" },
     onKeyDown: (event: EventPayload) => {
-      if (event.key === "escape" && props.open) close()
+      if (event.key === "escape" && props.open && escapeCloses(layer, parent)) close()
     },
     children: [
       h("div", {
@@ -820,8 +878,9 @@ export function Popover(props: PopoverProps): SoloSolidNode {
         get when() {
           return props.open
         },
-        children: () =>
-          h("anchored", {
+        children: () => {
+          reportOpen(parent, () => panel)
+          return h("anchored", {
             get side() {
               return props.side ?? "bottom"
             },
@@ -829,7 +888,7 @@ export function Popover(props: PopoverProps): SoloSolidNode {
               return props.align ?? "start"
             },
             gap: 6,
-            onLayout: (event: EventPayload) => setPanel(boundsOf(event)),
+            onLayout: (event: EventPayload) => (panel = boundsOf(event)),
             get style(): StyleDesc {
               const p = palette()
               return {
@@ -849,11 +908,12 @@ export function Popover(props: PopoverProps): SoloSolidNode {
               // Also fires over filled content, which blocks this element;
               // and the trigger toggles on its own click.
               onMouseDownOutside: (event: EventPayload) => {
-                if (!contains(panel(), event) && !contains(trigger(), event)) close()
+                if (outside(layer, panel, event) && !contains(trigger(), event)) close()
               },
-              children: () => props.children,
+              children: inLayer(layer, () => props.children),
             }),
-          }),
+          })
+        },
       }),
     ],
   })
@@ -875,14 +935,17 @@ export interface DialogProps extends ControlProps {
 /// styles the panel.
 export function Dialog(props: DialogProps): SoloSolidNode {
   const palette = createPalette(() => props.theme)
-  const [panel, setPanel] = createSignal<Bounds>()
+  let panel: Bounds | undefined
+  const parent = useContext(LayerContext)
+  const layer = newLayer()
   const close = () => props.onOpenChange?.(false)
   return createComponent(Show, {
     get when() {
       return props.open
     },
-    children: () =>
-      h("anchored", {
+    children: () => {
+      reportOpen(parent, () => panel)
+      return h("anchored", {
         cover: true,
         get style(): StyleDesc {
           return {
@@ -914,12 +977,12 @@ export function Dialog(props: DialogProps): SoloSolidNode {
             }
           },
           onKeyDown: (event: EventPayload) => {
-            if (event.key === "escape") close()
+            if (event.key === "escape" && escapeCloses(layer, parent)) close()
           },
-          onLayout: (event: EventPayload) => setPanel(boundsOf(event)),
+          onLayout: (event: EventPayload) => (panel = boundsOf(event)),
           // Also fires over filled content, which blocks the panel.
           onMouseDownOutside: (event: EventPayload) => {
-            if (!contains(panel(), event)) close()
+            if (outside(layer, panel, event)) close()
           },
           children: [
             createComponent(Show, {
@@ -934,9 +997,10 @@ export function Dialog(props: DialogProps): SoloSolidNode {
                   children: () => props.title,
                 }),
             }),
-            () => props.children,
+            inLayer(layer, () => props.children),
           ],
         }),
-      }),
+      })
+    },
   }) as SoloSolidNode
 }

@@ -4,7 +4,7 @@
 
 import fs from "fs"
 import { createSignal, For } from "solid-js"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { flushMutations } from "../runtime.js"
 import { createSolidNativeTestRoot, hasNativeTestRenderer } from "../testing.js"
 import type { SolidNativeTestRoot } from "../testing.js"
@@ -119,10 +119,13 @@ describeNative("motion (#184)", () => {
       transition: { duration: 1, ease: "linear" },
     }
 
-    function renderList(initial: string[]) {
+    function renderList(initial: string[], onClick?: () => void) {
       const [items, setItems] = createSignal(initial)
       testRoot.render(() => (
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", backgroundColor: "#000000" }}>
+        <View
+          onClick={onClick}
+          style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", backgroundColor: "#000000" }}
+        >
           <For each={items()}>
             {(item) => (
               <View testId={`row-${item}`} motion={motion} style={{ height: 40, backgroundColor: "#ff0000" }} />
@@ -135,7 +138,8 @@ describeNative("motion (#184)", () => {
     }
 
     it("keeps a removed row painted for its transition, then destroys it", () => {
-      const setItems = renderList(["a", "b", "c"])
+      const containerClick = vi.fn()
+      const setItems = renderList(["a", "b", "c"], containerClick)
       const removed = nodes("row-b")[0].id
 
       setItems(["a", "c"])
@@ -146,6 +150,10 @@ describeNative("motion (#184)", () => {
       const red = capture("exit-middle")(100, 60)[0]
       if (!isCI) expect(red).toBeGreaterThan(40)
       if (!isCI) expect(red).toBeLessThan(215)
+      // The fading row takes no pointer input: a click on it reaches the
+      // container behind it.
+      testRoot.renderer.nativeSimulateClick(100, 60)
+      expect(containerClick).toHaveBeenCalledTimes(1)
 
       advance(500)
       frame()

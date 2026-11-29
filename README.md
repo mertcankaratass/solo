@@ -252,6 +252,8 @@ const [filter, setFilter] = createSignal("all")
 `options` is a list of `{ value, label }`. A `Select` list, a `Popover` and
 a `Dialog` paint inside the window, above the rest of the tree; a click
 outside them closes them. A `Dialog` covers the window with a dimmed scrim.
+They nest: a `Select` inside a `Dialog` or `Popover` may reach past its
+panel, and Escape closes only the innermost one that is open.
 
 Every control takes `style`, merged over its root, and `testId`. Parts get
 derived test ids: `<testId>-option-<i>` for radio and select options,
@@ -273,6 +275,10 @@ available to your own components too:
   Focus events fire only while the window is active.
 - `cover` on `<anchored>` stretches it over the whole window, for scrims
   and modal layers.
+- `pointerCapture` keeps the element's `onMouseMove` and `onMouseUp` firing
+  after a left-button press on it, wherever the pointer goes, until the
+  button is released. `Slider` uses it, so a drag keeps following the
+  pointer outside the slider and the window.
 - A filled element (one with a background) blocks the pointer for the
   elements behind it, its ancestors included, so a parent's `onClick` and
   hover don't fire over a filled child. Give decorative fills
@@ -308,14 +314,15 @@ frame, without running JavaScript:
 - `exit` is where the element animates to after it is removed. It stays on
   screen in its old place for the transition, then the native tree destroys
   it. Solid is done with it at once, so its listeners, focus and dragging are
-  gone during the exit. A keyed move, where the element is removed and
+  gone during the exit, and the pointer passes through it to what is
+  behind. A keyed move, where the element is removed and
   inserted again in the same update, does not exit.
 - `transition` takes `duration` and `delay` in seconds (0.3 and 0 by
   default) and `ease`: `"linear"`, `"ease"`, `"easeIn"`, `"easeOut"` (the
   default), `"easeInOut"` or cubic-bezier points `[x1, y1, x2, y2]`.
 - `exit` works for children of a `div` or `View`. A `VirtualList` or other
   native element that lays out its own children destroys a removed child at
-  once. An exiting element still blocks the pointer where it is filled.
+  once.
 - Tests can step an animation: pause the test renderer's clock with
   `clockPause()`, then `clockFastForward(ms)` and `flush()` to draw the frame
   at that time.
