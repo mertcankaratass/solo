@@ -122,6 +122,8 @@ pub struct AnchoredElement {
     deferred: bool,
     priority: usize,
     occlude: bool,
+    /// Cover the whole window from its top-left corner, for modal scrims.
+    cover: bool,
 }
 
 impl Default for AnchoredElement {
@@ -138,6 +140,7 @@ impl Default for AnchoredElement {
             deferred: true,
             priority: 1,
             occlude: true,
+            cover: false,
         }
     }
 }
@@ -284,7 +287,7 @@ impl CustomElement for AnchoredElement {
     fn render(
         &mut self,
         ctx: CustomRenderContext,
-        _window: &mut gpui::Window,
+        window: &mut gpui::Window,
         _cx: &mut gpui::Context<crate::renderer::SoloView>,
     ) -> gpui::AnyElement {
         use gpui::prelude::*;
@@ -293,10 +296,17 @@ impl CustomElement for AnchoredElement {
         if let Some(style) = ctx.style {
             content = crate::renderer::apply_styles(content, style);
         }
+        if self.cover {
+            // Percentages have nothing definite to resolve against inside an
+            // anchored layer, so a cover takes the window's size directly.
+            let size = window.viewport_size();
+            content = content.w(size.width).h(size.height);
+        }
         // Deferred overlays paint over the window blur. A missing fill lets the
-        // page show through the card. Force an opaque surface when JS omitted one.
+        // page show through the card. Force an opaque surface when JS omitted
+        // one. A cover is a scrim, translucent on purpose.
         let has_fill = ctx.style.is_some_and(crate::style::StyleDesc::has_opaque_background);
-        if !has_fill {
+        if !has_fill && !self.cover {
             content = content.bg(gpui::rgb(0x1A1A1A));
         }
         if self.occlude {
@@ -311,10 +321,15 @@ impl CustomElement for AnchoredElement {
             content = content.child(child);
         }
 
-        let mut anchored = gpui::anchored()
-            .anchor(self.resolved_anchor().as_gpui())
-            .offset(self.resolved_offset());
-        if let Some((x, y)) = self.position {
+        let mut anchored = if self.cover {
+            gpui::anchored().anchor(gpui::Anchor::TopLeft)
+        } else {
+            gpui::anchored()
+                .anchor(self.resolved_anchor().as_gpui())
+                .offset(self.resolved_offset())
+        };
+        let position = if self.cover { Some((0.0, 0.0)) } else { self.position };
+        if let Some((x, y)) = position {
             anchored = anchored.position(gpui::point(gpui::px(x), gpui::px(y)));
         }
         if matches!(self.fit, FitMode::Snap) {
@@ -330,7 +345,7 @@ impl CustomElement for AnchoredElement {
             anchored.into_any_element()
         };
 
-        if self.position.is_some() {
+        if position.is_some() {
             layer
         } else {
             self.wrap_at_trigger(layer)
@@ -378,6 +393,7 @@ impl CustomElement for AnchoredElement {
                     .unwrap_or(1);
             }
             "occlude" => self.occlude = value.as_bool().unwrap_or(true),
+            "cover" => self.cover = value.as_bool().unwrap_or(false),
             _ => {}
         }
     }
@@ -395,6 +411,7 @@ impl CustomElement for AnchoredElement {
             "deferred",
             "priority",
             "occlude",
+            "cover",
         ]
     }
 
@@ -448,6 +465,7 @@ impl CustomElement for AnchoredElement {
             "deferred" => Some(serde_json::Value::Bool(self.deferred)),
             "priority" => Some(serde_json::Value::from(self.priority as u64)),
             "occlude" => Some(serde_json::Value::Bool(self.occlude)),
+            "cover" => Some(serde_json::Value::Bool(self.cover)),
             _ => None,
         }
     }

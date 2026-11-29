@@ -246,6 +246,50 @@ describe("tasks app automation", () => {
     }
   }, 30_000)
 
+  it("filters the list with the Select control, by mouse and by keyboard", async () => {
+    const app = await launchTasksApp()
+    try {
+      await app.getByTestId("filter-select").waitFor({ timeoutMs: 15_000 })
+      if (!(await waitForPaint(app))) {
+        console.warn("[automation] headless: skipped paint-dependent assertions")
+        return
+      }
+      const titles = async () => (await app.call("getAllText", {})).text
+      const waitUntil = async (check: (text: string[]) => boolean) => {
+        for (let i = 0; i < 50; i++) {
+          if (check(await titles())) return
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+      }
+
+      // Complete the first task with the Checkbox control.
+      await app.getByTestId("task-1").getByTestId("checkbox-off").click()
+      await app.getByTestId("task-1").getByTestId("checkbox-on").waitFor({ timeoutMs: 5_000 })
+
+      // Mouse: open the list and pick "Done".
+      await app.getByTestId("filter-select").click()
+      await app.getByTestId("filter-select-option-2").waitFor({ timeoutMs: 5_000 })
+      await app.getByTestId("filter-select-option-2").click()
+      await waitUntil((text) => !text.includes("Decouple GPUI from Zed"))
+      let text = await titles()
+      expect(text).toContain("Finish renderer cleanup")
+      expect(text).not.toContain("Decouple GPUI from Zed")
+
+      // Keyboard: Down opens on "Done", Up moves to "Active", Enter picks it.
+      const select = app.getByTestId("filter-select")
+      await select.press("down")
+      await select.press("up")
+      await select.press("enter")
+      await waitUntil((text) => !text.includes("Finish renderer cleanup"))
+      text = await titles()
+      expect(text).not.toContain("Finish renderer cleanup")
+      expect(text).toContain("Decouple GPUI from Zed")
+      expect(await app.getByTestId("filter-select-list").count()).toBe(0)
+    } finally {
+      await app.close()
+    }
+  }, 30_000)
+
   it("types into the composer with fill() and press()", async () => {
     const app = await launchTasksApp()
     try {

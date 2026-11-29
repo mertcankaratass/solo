@@ -13,9 +13,20 @@
  *   would otherwise pin it to content height → nothing to scroll).
  */
 
-import { createSignal, For, onSettled, Show } from "solid-js"
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { createStore } from "solid-js"
-import { createContextMenu, View, Text, Button, getScreens, onOpenUrls, openWindow } from "@solo/solid"
+import {
+  createContextMenu,
+  View,
+  Text,
+  Button,
+  Checkbox,
+  Select,
+  Tooltip,
+  getScreens,
+  onOpenUrls,
+  openWindow,
+} from "@solo/solid"
 import type {
   AppWindow,
   ContextMenuAnchor,
@@ -77,40 +88,16 @@ const ROW_STYLE: StyleDesc = {
   paddingBottom: 6,
 }
 
-const CHECKBOX_STYLE: StyleDesc = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 22,
-  height: 22,
-  marginRight: 10,
-  borderRadius: 5,
-  borderWidth: 1,
-  borderColor: "#45475a",
-  cursor: "pointer",
-}
+/** The app's Catppuccin colours over the controls' dark defaults. */
+const CONTROL_THEME = { appearance: "dark", accent: "#a6e3a1", border: "#45475a" } as const
 
-const CHECKBOX_HOVER: StyleDesc = {
-  ...CHECKBOX_STYLE,
-  borderColor: "#89b4fa",
-  backgroundColor: "#313244",
-}
+type Filter = "all" | "active" | "done"
 
-function Checkbox(props: { checked: () => boolean; onToggle: () => void }) {
-  return (
-    <div
-      style={props.checked()
-        ? { ...CHECKBOX_HOVER, backgroundColor: "#a6e3a1", borderColor: "#a6e3a1" }
-        : { ...CHECKBOX_STYLE, hover: CHECKBOX_HOVER }}
-      onClick={() => props.onToggle()}
-      testId={`checkbox-${props.checked() ? "on" : "off"}`}
-    >
-      <Show when={props.checked()}>
-        <Text style={{ color: "#1e1e2e", fontSize: 14 }}>✓</Text>
-      </Show>
-    </div>
-  )
-}
+const FILTERS = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "done", label: "Done" },
+] as const
 
 function TaskRow(props: {
   task: () => Task
@@ -137,7 +124,13 @@ function TaskRow(props: {
         }
       }}
     >
-      <Checkbox checked={() => props.task().completed} onToggle={props.onToggle} />
+      <Checkbox
+        checked={props.task().completed}
+        onChange={() => props.onToggle()}
+        theme={CONTROL_THEME}
+        style={{ marginRight: 10 }}
+        testId={`checkbox-${props.task().completed ? "on" : "off"}`}
+      />
       <Text
         style={{
           flexGrow: 1,
@@ -398,6 +391,11 @@ export function TasksApp() {
     }
   })
   const [menuStatus, setMenuStatus] = createSignal("idle")
+  const [filter, setFilter] = createSignal<Filter>("all")
+  const visibleTasks = createMemo(() => {
+    const show = filter()
+    return show === "all" ? tasks : tasks.filter((t) => t.completed === (show === "done"))
+  })
 
   // Drag a row onto another to move it to that row's place.
   const moveTask = (sourceId: number, targetId: number) => {
@@ -528,24 +526,34 @@ export function TasksApp() {
         <Text testId="menu-status" style={{ fontSize: 12, color: "#a6adc8" }}>
           {menuStatus()}
         </Text>
-        <div
-          testId="open-secondary-window"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            paddingLeft: 10,
-            paddingRight: 10,
-            paddingTop: 4,
-            paddingBottom: 4,
-            borderRadius: 5,
-            backgroundColor: "#313244",
-            cursor: "pointer",
-            hover: { backgroundColor: "#45475a" },
-          }}
-          onClick={openSecondary}
-        >
-          <Text style={{ color: "#cdd6f4", fontSize: 13 }}>Stats</Text>
-        </div>
+        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Select
+            options={FILTERS}
+            value={filter()}
+            onChange={setFilter}
+            theme={CONTROL_THEME}
+            style={{ minWidth: 100 }}
+            testId="filter-select"
+          />
+          <div
+            testId="open-secondary-window"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              paddingLeft: 10,
+              paddingRight: 10,
+              paddingTop: 4,
+              paddingBottom: 4,
+              borderRadius: 5,
+              backgroundColor: "#313244",
+              cursor: "pointer",
+              hover: { backgroundColor: "#45475a" },
+            }}
+            onClick={openSecondary}
+          >
+            <Text style={{ color: "#cdd6f4", fontSize: 13 }}>Stats</Text>
+          </div>
+        </View>
       </View>
 
       {/* Scrollable task list */}
@@ -560,7 +568,7 @@ export function TasksApp() {
       >
         {/* Keyed by id: reordering moves native nodes instead of rebuilding.
             Key-function mode hands the children an accessor. */}
-        <For each={tasks} keyed={(t) => (t as Task).id}>
+        <For each={visibleTasks()} keyed={(t) => (t as Task).id}>
           {(item) => {
             // Key-function mode hands us an accessor; read it lazily so every
             // property read lands in a tracking scope.
@@ -605,9 +613,11 @@ export function TasksApp() {
           testId="new-task-input"
           style={{ flexGrow: 1, height: 32 }}
         />
-        <Button onClick={addTask} testId="add">
-          <Text style={{ fontSize: 14, fontWeight: "bold", color: "#1e1e2e" }}>+ Add task</Text>
-        </Button>
+        <Tooltip content="Adds the task to the list" theme={CONTROL_THEME} testId="add-tooltip">
+          <Button onClick={addTask} tabIndex={0} testId="add">
+            <Text style={{ fontSize: 14, fontWeight: "bold", color: "#1e1e2e" }}>+ Add task</Text>
+          </Button>
+        </Tooltip>
       </View>
 
       {/* Saved query: a SQL editor that reports its selection */}

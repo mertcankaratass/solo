@@ -185,6 +185,9 @@ pub(crate) struct SoloView {
     pub(crate) focus_handles: HashMap<u64, gpui::FocusHandle>,
     /// Active focus/blur subscriptions keyed by element and event type.
     pub(crate) focus_subscriptions: HashMap<(u64, String), gpui::Subscription>,
+    /// Mounted `trapFocus` elements and the focus each one took over, given
+    /// back when it unmounts. The newest one keeps Tab inside itself.
+    focus_traps: HashMap<u64, Option<gpui::FocusHandle>>,
     /// Registry for custom element types (input, editor, diff, etc.).
     /// Stores factories (one per type) and live instances (one per element ID).
     pub(crate) custom_registry: CustomElementRegistry,
@@ -240,6 +243,7 @@ impl SoloView {
             synced: None,
             focus_handles: HashMap::new(),
             focus_subscriptions: HashMap::new(),
+            focus_traps: HashMap::new(),
             custom_registry: CustomElementRegistry::with_defaults(),
             scroll_handles: HashMap::new(),
             motion_states: HashMap::new(),
@@ -849,6 +853,9 @@ impl SoloView {
                 || element.events.contains("keyUp")
                 || element.events.contains("focus")
                 || element.events.contains("blur")
+                || element.events.contains("focusIn")
+                || element.events.contains("focusOut")
+                || traps_focus(element)
                 || element
                     .style
                     .as_ref()
@@ -909,11 +916,160 @@ impl SoloView {
                 });
                 self.focus_subscriptions.insert(blur_key, subscription);
             }
+            let focus_in_key = (id, "focusIn".to_string());
+            if element.events.contains("focusIn")
+                && !self.focus_subscriptions.contains_key(&focus_in_key)
+            {
+                let callback = callback.clone();
+                let subscription = cx.on_focus_in(&handle, window, move |_this, _window, _cx| {
+                    emit_event_full(&callback, id, "focusIn", |_| {});
+                });
+                self.focus_subscriptions.insert(focus_in_key, subscription);
+            }
+            let focus_out_key = (id, "focusOut".to_string());
+            if element.events.contains("focusOut")
+                && !self.focus_subscriptions.contains_key(&focus_out_key)
+            {
+                let callback = callback.clone();
+                let subscription = cx.on_focus_out(&handle, window, move |_this, _event, _window, _cx| {
+                    emit_event_full(&callback, id, "focusOut", |_| {});
+                });
+                self.focus_subscriptions.insert(focus_out_key, subscription);
+            }
         }
+
+        self.sync_focus_traps(tree, &is_member, window, cx);
 
         // Clean up handles for elements that no longer exist.
         self.focus_handles
             .retain(|id, _| tree.elements.get(id).is_some_and(&needs_focus));
+    }
+}
+
+// ── Focus traps ─────────────────────────────────────────────────────
+//
+// A `trapFocus` element (a modal dialog) takes focus when it mounts, keeps
+// Tab and Shift-Tab cycling through its own tab stops, and gives focus back
+// to whatever had it when it unmounts.
+
+fn traps_focus(element: &crate::retained_tree::RetainedElement) -> bool {
+    element.custom_props.get("trapFocus").and_then(|value| value.as_bool()) == Some(true)
+}
+
+/// The element's place in Tab order, as `sync_focus_handles` assigns it.
+fn tab_order(element: &crate::retained_tree::RetainedElement) -> Option<isize> {
+    element
+        .custom_props
+        .get("tabIndex")
+        .and_then(|value| value.as_i64())
+        .and_then(|index| isize::try_from(index).ok())
+        .or_else(|| matches!(element.element_type.as_str(), "input" | "textarea").then_some(0))
+}
+
+/// `id` and its descendants, in document order.
+fn document_order(tree: &RetainedTree, id: u64, out: &mut Vec<u64>) {
+    if let Some(element) = tree.elements.get(&id) {
+        out.push(id);
+        for &child in &element.children {
+            document_order(tree, child, out);
+        }
+    }
+}
+
+impl SoloView {
+    /// Tab stops inside `trap`, in Tab order.
+    fn trap_tab_stops(&self, tree: &RetainedTree, trap: u64) -> Vec<gpui::FocusHandle> {
+        let mut ids = Vec::new();
+        document_order(tree, trap, &mut ids);
+        let mut stops: Vec<(isize, usize, gpui::FocusHandle)> = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(position, id)| {
+                let index = tab_order(tree.elements.get(id)?)?;
+                let handle = self.focus_handles.get(id)?;
+                (index >= 0).then(|| (index, position, handle.clone()))
+            })
+            .collect();
+        stops.sort_by_key(|(index, position, _)| (*index, *position));
+        stops.into_iter().map(|(_, _, handle)| handle).collect()
+    }
+
+    /// Whether the focused element is `trap` or inside it.
+    fn focus_is_inside(&self, tree: &RetainedTree, trap: u64, window: &gpui::Window) -> bool {
+        let mut ids = Vec::new();
+        document_order(tree, trap, &mut ids);
+        ids.iter()
+            .filter_map(|id| self.focus_handles.get(id))
+            .any(|handle| handle.is_focused(window))
+    }
+
+    /// Take focus into new traps and give it back from removed ones.
+    fn sync_focus_traps(
+        &mut self,
+        tree: &RetainedTree,
+        is_member: &dyn Fn(u64) -> bool,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let removed: Vec<u64> = self
+            .focus_traps
+            .keys()
+            .filter(|id| !tree.elements.get(id).is_some_and(traps_focus))
+            .copied()
+            .collect();
+        for id in removed {
+            if let Some(Some(previous)) = self.focus_traps.remove(&id) {
+                previous.focus(window, cx);
+            }
+        }
+        let mut added: Vec<u64> = tree
+            .elements
+            .iter()
+            .filter(|(id, element)| {
+                is_member(**id) && traps_focus(element) && !self.focus_traps.contains_key(id)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        added.sort_unstable();
+        for id in added {
+            self.focus_traps.insert(id, window.focused(cx));
+            // An `autoFocus` inside already placed focus; otherwise take the
+            // first tab stop, or the trap itself when it has none.
+            if !self.focus_is_inside(tree, id, window) {
+                let first = self.trap_tab_stops(tree, id).into_iter().next();
+                if let Some(handle) = first.or_else(|| self.focus_handles.get(&id).cloned()) {
+                    handle.focus(window, cx);
+                }
+            }
+        }
+    }
+
+    /// Move focus one tab stop within the newest focus trap, wrapping at its
+    /// ends. False when no trap is mounted, so the window's Tab order applies.
+    fn focus_step_in_trap(
+        &mut self,
+        forward: bool,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(trap) = self.focus_traps.keys().copied().max() else {
+            return false;
+        };
+        let tree_arc = self.tree.clone();
+        let tree = tree_arc.lock().unwrap();
+        let stops = self.trap_tab_stops(&tree, trap);
+        let len = stops.len();
+        if len == 0 {
+            return true;
+        }
+        let next = match (stops.iter().position(|h| h.is_focused(window)), forward) {
+            (Some(i), true) => (i + 1) % len,
+            (Some(i), false) => (i + len - 1) % len,
+            (None, true) => 0,
+            (None, false) => len - 1,
+        };
+        stops[next].focus(window, cx);
+        true
     }
 }
 
@@ -1028,8 +1184,16 @@ impl gpui::Render for SoloView {
                     }
                     crate::application_commands::dispatch_shortcut(event, view, window, cx);
                 }))
-                .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
-                .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+                .on_action(cx.listener(|view, _: &FocusNext, window, cx| {
+                    if !view.focus_step_in_trap(true, window, cx) {
+                        window.focus_next(cx);
+                    }
+                }))
+                .on_action(cx.listener(|view, _: &FocusPrevious, window, cx| {
+                    if !view.focus_step_in_trap(false, window, cx) {
+                        window.focus_prev(cx);
+                    }
+                }))
                 .child(selection_frame_reset(self.selection.clone()))
                 .child(crate::automation::bounds_frame_reset())
                 .child(result)

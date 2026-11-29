@@ -44,6 +44,9 @@ export const EVENT_PROPS = [
   // Focus events
   ["onFocus", "focus"],
   ["onBlur", "blur"],
+  // Focus entered or left the element or any descendant
+  ["onFocusIn", "focusIn"],
+  ["onFocusOut", "focusOut"],
   // Scroll events
   ["onScroll", "scroll"],
   ["onScrollChange", "scrollChange"],

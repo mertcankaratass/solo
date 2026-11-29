@@ -65,6 +65,16 @@ export interface SoloIntrinsicProps {
   onKeyUp?: (event: EventPayload) => void
   onFocus?: (event: EventPayload) => void
   onBlur?: (event: EventPayload) => void
+  /** Focus moved onto this element or one of its descendants. */
+  onFocusIn?: (event: EventPayload) => void
+  /** Focus moved off this element and all of its descendants. */
+  onFocusOut?: (event: EventPayload) => void
+  /**
+   * `<div>`: keep Tab and Shift-Tab inside this element while it is mounted.
+   * Mounting it focuses its first tab stop, unless focus is already inside;
+   * unmounting it gives focus back to what had it before.
+   */
+  trapFocus?: boolean
   onScroll?: (event: EventPayload) => void
   /**
    * A scroll container, `<virtual-list>` or `<data-grid>`: where it is scrolled to changed,

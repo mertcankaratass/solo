@@ -224,6 +224,60 @@ that does not move is still a click. Dragging files out of the app is not
 supported yet. [`examples/tasks`](examples/tasks) reorders its rows this
 way.
 
+**Form controls.** Solo ships controlled form components. Each takes its
+value as a prop and reports changes through `onChange`. Each works with the
+mouse and with the keyboard alone:
+
+```tsx
+const [done, setDone] = createSignal(false)
+const [filter, setFilter] = createSignal("all")
+<Checkbox checked={done()} onChange={setDone} label="Done" />
+<Select
+  options={[{ value: "all", label: "All" }, { value: "done", label: "Done" }]}
+  value={filter()}
+  onChange={setFilter}
+/>
+```
+
+| Component | Props | Keyboard |
+|---|---|---|
+| `Checkbox`, `Switch` | `checked`, `onChange(checked)`, `label` | Space or Enter toggles |
+| `RadioGroup` | `options`, `value`, `onChange(value)`, `direction` | Arrow keys move the selection, wrapping at the ends |
+| `Select` | `options`, `value`, `onChange(value)`, `placeholder` | Space, Enter or an arrow opens it; arrows, Home and End move; Enter picks; Escape or Tab closes |
+| `Slider` | `value`, `onChange(value)`, `min`, `max`, `step` | Arrows step; Home and End jump to the ends |
+| `Tooltip` | `content`, `delay` (ms, default 500), `side`, children | Shows while its children hover or hold focus |
+| `Popover` | `open`, `onOpenChange(open)`, `trigger`, children, `side`, `align` | Space or Enter on the trigger toggles; Escape closes |
+| `Dialog` | `open`, `onOpenChange(open)`, `title`, children | Tab and Shift-Tab stay inside; Escape closes; focus goes back to where it was |
+
+`options` is a list of `{ value, label }`. A `Select` list, a `Popover` and
+a `Dialog` paint inside the window, above the rest of the tree; a click
+outside them closes them. A `Dialog` covers the window with a dimmed scrim.
+
+Every control takes `style`, merged over its root, and `testId`. Parts get
+derived test ids: `<testId>-option-<i>` for radio and select options,
+`<testId>-list` for an open select list, `<testId>-thumb` for a slider
+thumb and `<testId>-trigger` for a popover trigger. The default look uses
+the same tokens as the native components and follows the system's light or
+dark appearance. A `theme` prop overrides tokens (`bg`, `border`, `text`,
+`textMuted`, `accent`) or pins `appearance: "light" | "dark"`.
+[`examples/tasks`](examples/tasks) uses `Checkbox`, `Select` and `Tooltip`.
+
+The controls are built from plain elements, and these element props are
+available to your own components too:
+
+- `trapFocus` keeps Tab and Shift-Tab inside the element while it is
+  mounted, focuses its first tab stop when it mounts and gives focus back
+  when it unmounts.
+- `onFocusIn` and `onFocusOut` fire when focus enters or leaves the element
+  or any descendant. `onFocus` and `onBlur` fire for the element itself.
+  Focus events fire only while the window is active.
+- `cover` on `<anchored>` stretches it over the whole window, for scrims
+  and modal layers.
+- A filled element (one with a background) blocks the pointer for the
+  elements behind it, its ancestors included, so a parent's `onClick` and
+  hover don't fire over a filled child. Give decorative fills
+  `pointerEvents: "none"` to let the pointer through.
+
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /
 `overscrollBehaviorY`) to stop it at an inner container.
