@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "packages/*",
+    "examples/canvas-chart",
     "examples/result-grid",
     "examples/solid-counter",
     "examples/tasks",

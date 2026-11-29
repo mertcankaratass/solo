@@ -112,7 +112,7 @@ starts the native loop, and `index.app.js`, your app.
 ## What you can build
 
 **Elements.** `View`, `Text`, `Button`, `VirtualList` and `DataGrid`
-components, plus the native elements `div`, `text`, `img`, `svg`, `input`,
+components, plus the native elements `div`, `text`, `img`, `svg`, `canvas`, `input`,
 `textarea`, `anchored`, `code`, `diff` (unified patches), `markdown` (GFM),
 `virtual-list`, `data-grid` and `webview` (a real WKWebView on macOS, a WebKitGTK child
 window on Linux/X11, WebView2 on Windows).
@@ -171,6 +171,29 @@ a 40-column grid scrolling at 3,000 px/s takes about 4 ms per frame (p95);
 the same table built on `VirtualList` takes about 40 ms. See
 [`examples/result-grid`](examples/result-grid) for 200,000 rows loaded in
 pages of 500.
+
+**Drawing.** `<canvas>` paints a list of draw commands: rectangles,
+circles, lines, SVG paths (`M L H V Q C A Z`) and text, with fills, strokes
+and dashes. Coordinates are local to the element, and drawing is clipped to
+its bounds. Compute the list from signals; a new list repaints on the next
+frame without touching the rest of the tree:
+
+```tsx
+const commands = createMemo((): CanvasCommand[] => [
+  { op: "rect", x: 0, y: 0, width: 320, height: 160, radius: 6, fill: "#181825" },
+  { op: "path", d: toPath(values()), stroke: "#89b4fa", lineWidth: 2 },
+  { op: "line", x1: 0, y1: 80, x2: 320, y2: 80, stroke: "#313244", dash: [4, 4] },
+  { op: "circle", cx: 300, cy: 40, r: 4, fill: "#f5c2e7" },
+  { op: "text", x: 312, y: 150, text: "today", align: "end", baseline: "bottom" },
+])
+<canvas commands={commands()} style={{ width: 320, height: 160 }} />
+```
+
+Rectangle and circle strokes are drawn inside the shape, like a border.
+Text takes its colour, size, weight and family from the element's style
+unless the command sets them. A command that does not parse is skipped
+with a warning. `CanvasCommand` lists every field; see
+[`examples/canvas-chart`](examples/canvas-chart) for a live chart.
 
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /
@@ -371,6 +394,7 @@ other Windows features above are not covered by a test.
 | Example | Shows |
 |---|---|
 | [`examples/solid-counter`](examples/solid-counter) | The smallest app |
+| [`examples/canvas-chart`](examples/canvas-chart) | A live line chart drawn with `<canvas>` |
 | [`examples/tasks`](examples/tasks) | A task manager: store state, keyed lists, scrolling, input, automation tests, packaging |
 | [`examples/result-grid`](examples/result-grid) | A `DataGrid` over 200,000 rows × 40 columns loaded in pages, with automation tests |
 | [`examples/webview-preview`](examples/webview-preview) | A native web view beside a native pane (macOS, Linux/X11) |

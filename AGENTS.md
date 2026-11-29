@@ -356,6 +356,8 @@ no `CHANGELOG.md`: the first release starts its history.
 - `examples/result-grid` — `<data-grid>` over 200,000 rows × 40 columns,
   loaded in pages of 500 through `onNeedRows`; automation suite.
 - `examples/solid-counter` — minimal counter window.
+- `examples/canvas-chart` — live line chart drawn with `<canvas>` draw
+  commands.
 - `examples/webview-preview` — embedded WKWebView (macOS) or WebKitGTK child
   window (Linux/X11) beside a fully native pane, driven by the three
   `<webview>` events.

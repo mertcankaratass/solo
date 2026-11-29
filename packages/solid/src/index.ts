@@ -59,6 +59,7 @@ export type { SystemAppearance } from "./system-appearance.js"
 export { View, Text, Button, VirtualList, DataGrid } from "./components.js"
 export type { ViewProps, TextProps, ButtonProps, VirtualListProps, DataGridProps } from "./components.js"
 export type { CellPosition, CellRange, DataGridColumn, DataGridController } from "./data-grid.js"
+export type { CanvasCommand, CanvasProps } from "./jsx-runtime.js"
 export {
   resetIdCounter,
   flushMutations,

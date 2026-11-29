@@ -138,6 +138,77 @@ export interface DataGridElementProps extends SoloIntrinsicProps {
   onColumnResize?: (event: EventPayload) => void
 }
 
+/// One `<canvas>` draw command. Coordinates are element-local logical pixels;
+/// colours are CSS hex or `rgb()`/`rgba()` strings. A command that does not
+/// parse is skipped with a warning and the rest still paint.
+export type CanvasCommand =
+  | {
+      op: "rect"
+      x: number
+      y: number
+      width: number
+      height: number
+      /** Corner radius. */
+      radius?: number
+      fill?: string
+      /** Drawn inside the rectangle, like a border. */
+      stroke?: string
+      /** Stroke width; defaults to 1. */
+      lineWidth?: number
+    }
+  | {
+      op: "circle"
+      cx: number
+      cy: number
+      r: number
+      fill?: string
+      /** Drawn inside the circle, like a border. */
+      stroke?: string
+      lineWidth?: number
+    }
+  | {
+      op: "line"
+      x1: number
+      y1: number
+      x2: number
+      y2: number
+      stroke: string
+      lineWidth?: number
+      /** Dash and gap lengths, as in SVG `stroke-dasharray`. */
+      dash?: number[]
+    }
+  | {
+      op: "path"
+      /** SVG path data: `M L H V Q C A Z`, absolute or relative. */
+      d: string
+      fill?: string
+      stroke?: string
+      lineWidth?: number
+      dash?: number[]
+    }
+  | {
+      op: "text"
+      /** Anchor point; see `align` and `baseline`. */
+      x: number
+      y: number
+      text: string
+      /** Defaults to the element's `color` style. */
+      color?: string
+      fontSize?: number
+      fontWeight?: number | string
+      fontFamily?: string
+      /** Where `x` falls on the text. Defaults to `"start"`. */
+      align?: "start" | "center" | "end"
+      /** Where `y` falls on the line. Defaults to `"top"`. */
+      baseline?: "top" | "middle" | "bottom"
+    }
+
+/// `<canvas>`: paints `commands` in order, clipped to its bounds. Give it a
+/// size with `style`. A new `commands` value repaints it on the next frame.
+export interface CanvasProps extends SoloIntrinsicProps {
+  commands?: readonly CanvasCommand[]
+}
+
 export namespace JSX {
   // Solid's own element type, so <Show>, <For> and render() accept Solo JSX.
   export type Element = SolidElement
@@ -147,7 +218,7 @@ export namespace JSX {
     text: SoloIntrinsicProps
     img: SoloIntrinsicProps
     svg: SoloIntrinsicProps
-    canvas: SoloIntrinsicProps
+    canvas: CanvasProps
     input: TextEditorProps
     textarea: TextEditorProps
     anchored: SoloIntrinsicProps

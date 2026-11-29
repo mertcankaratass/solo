@@ -1,0 +1,17 @@
+{
+  "name": "canvas-chart",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "solo dev",
+    "start": "vite build && bun dist/index.js"
+  },
+  "dependencies": {
+    "@solo/solid": "workspace:^",
+    "solid-js": "2.0.0-rc.21"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}
