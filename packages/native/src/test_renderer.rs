@@ -1457,6 +1457,35 @@ impl TestSoloRenderer {
         })
     }
 
+    /// Drag a `draggable` element from window coordinates `(fromX, fromY)` to
+    /// `(toX, toY)` with the left button. Drops there unless `drop` is false,
+    /// which leaves the drag hovering so `dragOver` styles apply.
+    #[napi]
+    pub fn simulate_drag(
+        &self,
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        drop: Option<bool>,
+        element_id: Option<f64>,
+    ) -> Result<()> {
+        with_window(self.window_root_of(element_id)?, |cx, window, _view| {
+            cx.update_window(window, |_, window, cx| {
+                crate::automation::dispatch_drag(
+                    window,
+                    cx,
+                    (from_x, from_y),
+                    (to_x, to_y),
+                    drop.unwrap_or(true),
+                );
+            })
+            .map_err(|error| Error::from_reason(error.to_string()))?;
+            cx.run_until_parked();
+            Ok(())
+        })
+    }
+
     /// Focus an element by its numeric ID.
     /// The element must have a FocusHandle (created by sync_focus_handles when
     /// the element has keyDown, keyUp, focus, or blur listeners).

@@ -450,6 +450,7 @@ pub(crate) fn build_div(
     {
         el = window_drag_region(el, element.id);
     }
+    el = crate::drag::wire(el, element, style, ctx.event_callback);
 
     // Wire up events.
     // Some events (on_hover, on_click) require a stateful element (.id()),
@@ -699,6 +700,8 @@ pub(super) fn tracks_bounds(
 ) -> bool {
     cfg!(feature = "automation")
         || !element.events.is_empty()
+        // The drag preview takes the source's painted size.
+        || crate::drag::is_draggable(element)
         || style.is_some_and(scrolls)
         || element
             .parent

@@ -351,7 +351,7 @@ no `CHANGELOG.md`: the first release starts its history.
 
 ## Examples
 
-- `examples/tasks` — dogfood task manager: store state, keyed list,
+- `examples/tasks` — dogfood task manager: store state, keyed list, drag reorder,
   scrolling, input composer, automation regression suite, diagnose driver.
 - `examples/result-grid` — `<data-grid>` over 200,000 rows × 40 columns,
   loaded in pages of 500 through `onNeedRows`; automation suite.

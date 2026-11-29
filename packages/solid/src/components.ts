@@ -21,6 +21,30 @@ export interface ViewProps {
   onMouseUp?: (event: EventPayload) => void
   onMouseEnter?: (event: EventPayload) => void
   onMouseLeave?: (event: EventPayload) => void
+  /**
+   * The view can be dragged inside the app. A translucent copy of its box
+   * follows the pointer, carrying `dragData` to the targets as `data`.
+   */
+  draggable?: boolean
+  /** Any JSON value; see `draggable`. */
+  dragData?: unknown
+  /** This `draggable` view started a drag. `data` is its `dragData`. */
+  onDragStart?: (event: EventPayload) => void
+  /** This view's drag ended, dropped or not; fires after any `drop`. */
+  onDragEnd?: (event: EventPayload) => void
+  /**
+   * An in-app drag moved over the view: every pointer move, with `x`/`y` and
+   * the source's `data`. Highlight it with the `dragOver` style.
+   */
+  onDragOver?: (event: EventPayload) => void
+  /** An in-app drag left the view, or ended over it. */
+  onDragLeave?: (event: EventPayload) => void
+  /**
+   * An in-app drag was dropped on the view. `data` is the source's
+   * `dragData`; `x`/`y` the drop point. Only the innermost listening element
+   * under the pointer gets it.
+   */
+  onDrop?: (event: EventPayload) => void
   /** Stable locator id for automation and tests. */
   testId?: string
   /**

@@ -33,6 +33,34 @@ export interface SoloIntrinsicProps {
    * point. Highlight the target with the `fileDragOver` style.
    */
   onFileDrop?: (event: EventPayload) => void
+  /**
+   * In-app drag and drop. A `draggable` element can be dragged with the
+   * mouse; while it moves, a translucent copy of its box follows the pointer.
+   * `dragData` is the value it carries, delivered as `data` to the targets.
+   */
+  draggable?: boolean
+  /** Any JSON value; see `draggable`. */
+  dragData?: unknown
+  /** This `draggable` element started a drag. `data` is its `dragData`. */
+  onDragStart?: (event: EventPayload) => void
+  /**
+   * This element's drag ended, dropped or not; fires after any `drop`.
+   */
+  onDragEnd?: (event: EventPayload) => void
+  /**
+   * An in-app drag moved over this element. Fires on every pointer move, with
+   * `x`/`y` and the source's `data`, so a list can work out an insertion
+   * point. Highlight the target with the `dragOver` style.
+   */
+  onDragOver?: (event: EventPayload) => void
+  /** An in-app drag left this element, or ended over it. */
+  onDragLeave?: (event: EventPayload) => void
+  /**
+   * An in-app drag was dropped on this element. `data` is the source's
+   * `dragData`; `x`/`y` the drop point. Only the innermost listening element
+   * under the pointer gets it.
+   */
+  onDrop?: (event: EventPayload) => void
   onKeyDown?: (event: EventPayload) => void
   onKeyUp?: (event: EventPayload) => void
   onFocus?: (event: EventPayload) => void

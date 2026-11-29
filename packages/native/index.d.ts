@@ -228,6 +228,11 @@ export declare class SoloRenderer {
   simulateMouseUp(x: number, y: number, button?: number | undefined | null, elementId?: number | undefined | null): void
   simulateMouseMove(x: number, y: number, pressedButton?: number | undefined | null, elementId?: number | undefined | null): void
   simulateScrollWheel(x: number, y: number, deltaX: number, deltaY: number, elementId?: number | undefined | null): void
+  /**
+   * Drag a `draggable` element from `(fromX, fromY)` to `(toX, toY)`;
+   * matches `TestSoloRenderer::simulate_drag`.
+   */
+  simulateDrag(fromX: number, fromY: number, toX: number, toY: number, drop?: boolean | undefined | null, elementId?: number | undefined | null): void
   /** Drag files from outside the app over `(x, y)` without dropping them. */
   simulateFileDragOver(paths: Array<string>, x: number, y: number, elementId?: number | undefined | null): void
   /** Drop files from outside the app at `(x, y)`, as a Finder drop would. */
@@ -462,6 +467,12 @@ export declare class TestSoloRenderer {
    * `(x, y)`. The element under that point with `onFileDrop` receives them.
    */
   simulateFileDrop(paths: Array<string>, x: number, y: number, elementId?: number | undefined | null): void
+  /**
+   * Drag a `draggable` element from window coordinates `(fromX, fromY)` to
+   * `(toX, toY)` with the left button. Drops there unless `drop` is false,
+   * which leaves the drag hovering so `dragOver` styles apply.
+   */
+  simulateDrag(fromX: number, fromY: number, toX: number, toY: number, drop?: boolean | undefined | null, elementId?: number | undefined | null): void
   /**
    * Focus an element by its numeric ID.
    * The element must have a FocusHandle (created by sync_focus_handles when
@@ -782,6 +793,11 @@ export interface EventPayload {
    * UTF-8 are converted lossily. Populated for: fileDrop.
    */
   paths?: Array<string>
+  /**
+   * The dragged element's `dragData`, as JSON. Populated for: dragStart,
+   * dragOver, drop.
+   */
+  data?: any
   /**
    * URLs macOS asked the app to open: custom-scheme deep links and
    * `file://` URLs, unvalidated. Populated for: openUrls (element 0).

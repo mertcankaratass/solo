@@ -482,6 +482,35 @@ pub fn dispatch_file_drop(window: &mut Window, cx: &mut App, paths: Vec<String>,
     }
 }
 
+// ── In-app drag ─────────────────────────────────────────────────────
+
+/// Drag with the left button from `from` to `to`, as a user would: press,
+/// move past GPUI's drag threshold, move in steps to `to`, and release there
+/// when `drop` is true. Without `drop` the drag stays active over `to`, so
+/// `dragOver` styles apply; a later mouse up ends it.
+#[cfg(feature = "automation")]
+pub fn dispatch_drag(
+    window: &mut Window,
+    cx: &mut App,
+    from: (f64, f64),
+    to: (f64, f64),
+    drop: bool,
+) {
+    const STEPS: u32 = 8;
+    dispatch_mouse_down(window, cx, from.0, from.1, 0);
+    // The first move starts the drag; targets see moves after that.
+    dispatch_mouse_move(window, cx, from.0 + 4.0, from.1 + 4.0, Some(0));
+    for step in 1..=STEPS {
+        let t = f64::from(step) / f64::from(STEPS);
+        let x = from.0 + (to.0 - from.0) * t;
+        let y = from.1 + (to.1 - from.1) * t;
+        dispatch_mouse_move(window, cx, x, y, Some(0));
+    }
+    if drop {
+        dispatch_mouse_up(window, cx, to.0, to.1, 0);
+    }
+}
+
 // ── Keyboard ────────────────────────────────────────────────────────
 
 /// Parse one keystroke, e.g. `"a"`, `"enter"`, `"cmd-shift-p"`.

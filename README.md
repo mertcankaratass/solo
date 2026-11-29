@@ -121,7 +121,7 @@ window on Linux/X11, WebView2 on Windows).
 borders (`borderWidth`, per-side widths, `borderColor`, `borderStyle: "solid" | "dashed"`),
 shadows (`boxShadow` as an object, array of objects, or CSS string), linear
 gradients (`background: "linear-gradient(<angle>, <stop>, <stop>)"`), opacity,
-pseudo-states (`hover`, `active`, `focus`, `focusVisible`, `fileDragOver`),
+pseudo-states (`hover`, `active`, `focus`, `focusVisible`, `dragOver`, `fileDragOver`),
 scrolling, and text styles (`fontStyle: "normal" | "italic"`,
 `textDecoration: "none" | "underline" | "line-through"`, weight, family,
 alignment, line height, and clamping). GPUI's default `display` is block, so
@@ -194,6 +194,35 @@ Text takes its colour, size, weight and family from the element's style
 unless the command sets them. A command that does not parse is skipped
 with a warning. `CanvasCommand` lists every field; see
 [`examples/canvas-chart`](examples/canvas-chart) for a live chart.
+
+**Drag and drop.** Mark an element `draggable` and give it the value to
+carry as `dragData`. Targets receive that value as `data` in `onDrop`:
+
+```tsx
+<For each={items()}>
+  {(item, index) => (
+    <View
+      draggable
+      dragData={index()}
+      onDrop={(event) => move(event.data as number, index())}
+      style={{ height: 32, dragOver: { backgroundColor: "#313244" } }}
+    >
+      <Text>{item.title}</Text>
+    </View>
+  )}
+</For>
+```
+
+While the pointer moves, a translucent copy of the source's box follows it.
+The value stays in native code during the drag and is any JSON value.
+Sources get `onDragStart` and `onDragEnd`. Targets get `onDragOver` on
+every pointer move (with `x`, `y` and `data`, to work out an insertion
+point) and `onDragLeave` when the pointer leaves or the drag ends over
+them. Only the innermost target under the pointer gets `onDrop`. The
+`dragOver` style applies while an in-app drag hovers the element. A click
+that does not move is still a click. Dragging files out of the app is not
+supported yet. [`examples/tasks`](examples/tasks) reorders its rows this
+way.
 
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /

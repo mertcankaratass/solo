@@ -38,6 +38,14 @@ export interface TestAutomationRenderer {
   nativeSimulateMouseDown(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseUp(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseMove(x: number, y: number, pressedButton?: number, elementId?: number): void
+  nativeSimulateDrag(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    drop?: boolean,
+    elementId?: number
+  ): void
   nativeSimulateScrollWheel(
     x: number,
     y: number,
@@ -132,6 +140,17 @@ export class InProcessBackend implements AutomationBackend {
         params.x,
         params.y,
         params.pressedButton,
+        params.elementId
+      )
+      return { ok: true as const }
+    },
+    drag: (params) => {
+      this.renderer.nativeSimulateDrag(
+        params.fromX,
+        params.fromY,
+        params.toX,
+        params.toY,
+        params.drop,
         params.elementId
       )
       return { ok: true as const }
@@ -393,6 +412,21 @@ export class Locator {
     })
   }
 
+  /** Drag this element's centre onto `target`'s centre and drop it there.
+   *  The element must be `draggable`. */
+  async dragTo(target: Locator): Promise<void> {
+    const from = await this.bounds()
+    const to = await target.bounds()
+    const node = await this.element()
+    await this.app.call("drag", {
+      fromX: from.x + from.width / 2,
+      fromY: from.y + from.height / 2,
+      toX: to.x + to.width / 2,
+      toY: to.y + to.height / 2,
+      elementId: node.id,
+    })
+  }
+
   async fill(text: string): Promise<void> {
     const node = await this.element()
     const selectAll = process.platform === "darwin" ? "cmd-a" : "ctrl-a"
@@ -517,6 +551,14 @@ export interface LiveAutomationRenderer {
   simulateMouseDown(x: number, y: number, button?: number, elementId?: number): void
   simulateMouseUp(x: number, y: number, button?: number, elementId?: number): void
   simulateMouseMove(x: number, y: number, pressedButton?: number, elementId?: number): void
+  simulateDrag(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    drop?: boolean,
+    elementId?: number
+  ): void
   /** Inject a wheel event; supported where the native runtime implements it. */
   simulateScrollWheel?(
     x: number,
@@ -607,6 +649,10 @@ export function liveRendererAsTest(
     nativeSimulateMouseMove(x, y, pressedButton, elementId) {
       flush()
       renderer.simulateMouseMove(x, y, pressedButton, elementId)
+    },
+    nativeSimulateDrag(fromX, fromY, toX, toY, drop, elementId) {
+      flush()
+      renderer.simulateDrag(fromX, fromY, toX, toY, drop, elementId)
     },
     nativeSimulateScrollWheel(x, y, deltaX, deltaY, elementId) {
       flush()

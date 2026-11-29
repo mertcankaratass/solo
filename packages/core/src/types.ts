@@ -51,7 +51,7 @@ export interface BoxShadowDesc {
 }
 
 /** Style keys whose value is itself a style, applied natively on a state. */
-type PseudoStyleKey = "hover" | "active" | "focus" | "focusVisible" | "fileDragOver"
+type PseudoStyleKey = "hover" | "active" | "focus" | "focusVisible" | "fileDragOver" | "dragOver"
 
 export interface StyleDesc {
   display?: string
@@ -164,6 +164,8 @@ export interface StyleDesc {
   focusVisible?: Omit<StyleDesc, PseudoStyleKey>
   /** Applied while files dragged in from outside the app (Finder) hover the element. */
   fileDragOver?: Omit<StyleDesc, PseudoStyleKey>
+  /** Applied while an in-app drag (a `draggable` element) hovers the element. */
+  dragOver?: Omit<StyleDesc, PseudoStyleKey>
 }
 
 // ── Theme ────────────────────────────────────────────────────────────

@@ -213,6 +213,39 @@ describe("tasks app automation", () => {
     return { width, height, pixels: decompressed }
   }
 
+  it("reorders tasks by dragging one row onto another", async () => {
+    const app = await launchTasksApp()
+    try {
+      await app.getByTestId("task-3").waitFor({ timeoutMs: 15_000 })
+      if (!(await waitForPaint(app))) {
+        console.warn("[automation] headless: skipped paint-dependent assertions")
+        return
+      }
+      const order = async () => {
+        const { text } = await app.call("getAllText", {})
+        return ["Finish renderer cleanup", "Decouple GPUI from Zed", "Add lifecycle tests"].map(
+          (title) => text.indexOf(title)
+        )
+      }
+      const [first, second, third] = await order()
+      expect(first).toBeLessThan(second!)
+      expect(second).toBeLessThan(third!)
+
+      // Task 1 moves to task 3's place: 2, 3, 1.
+      await app.getByTestId("task-1").dragTo(app.getByTestId("task-3"))
+      for (let i = 0; i < 50; i++) {
+        const [a, , c] = await order()
+        if (a! > c!) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      const [a, b, c] = await order()
+      expect(b).toBeLessThan(c!)
+      expect(c).toBeLessThan(a!)
+    } finally {
+      await app.close()
+    }
+  }, 30_000)
+
   it("types into the composer with fill() and press()", async () => {
     const app = await launchTasksApp()
     try {

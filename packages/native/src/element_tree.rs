@@ -141,6 +141,11 @@ pub struct EventPayload {
     /// UTF-8 are converted lossily. Populated for: fileDrop.
     pub paths: Option<Vec<String>>,
 
+    // ── In-app drag and drop ─────────────────────────────────────────
+    /// The dragged element's `dragData`, as JSON. Populated for: dragStart,
+    /// dragOver, drop.
+    pub data: Option<serde_json::Value>,
+
     // ── Open URLs ────────────────────────────────────────────────────
     /// URLs macOS asked the app to open: custom-scheme deep links and
     /// `file://` URLs, unvalidated. Populated for: openUrls (element 0).
@@ -242,6 +247,7 @@ impl Default for EventPayload {
             width: None,
             height: None,
             paths: None,
+            data: None,
             urls: None,
             revision: None,
             edits: None,

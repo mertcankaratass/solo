@@ -3899,6 +3899,29 @@ impl SoloRenderer {
         })
     }
 
+    /// Drag a `draggable` element from `(fromX, fromY)` to `(toX, toY)`;
+    /// matches `TestSoloRenderer::simulate_drag`.
+    #[napi]
+    pub fn simulate_drag(
+        &self,
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        drop: Option<bool>,
+        element_id: Option<f64>,
+    ) -> Result<()> {
+        self.input_in_window(self.window_of_arg(element_id)?, move |window, cx| {
+            crate::automation::dispatch_drag(
+                window,
+                cx,
+                (from_x, from_y),
+                (to_x, to_y),
+                drop.unwrap_or(true),
+            );
+        })
+    }
+
     /// Drag files from outside the app over `(x, y)` without dropping them.
     #[napi]
     pub fn simulate_file_drag_over(

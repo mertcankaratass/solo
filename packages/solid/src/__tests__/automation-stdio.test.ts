@@ -20,6 +20,7 @@ function fakeRenderer(tree?: object): TestAutomationRenderer {
     nativeSimulateMouseDown() {},
     nativeSimulateMouseUp() {},
     nativeSimulateMouseMove() {},
+    nativeSimulateDrag() {},
     nativeSimulateScrollWheel() {},
     simulateKeystrokes() {},
     nativeSimulateKeystrokes() {},

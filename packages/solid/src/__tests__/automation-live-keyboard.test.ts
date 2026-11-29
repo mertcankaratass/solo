@@ -35,6 +35,7 @@ function recordingRenderer(
     simulateMouseDown() {},
     simulateMouseUp() {},
     simulateMouseMove() {},
+    simulateDrag() {},
     focusElement(id) {
       calls.push(`focus:${id}`)
     },

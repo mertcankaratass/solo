@@ -32,6 +32,12 @@ export const EVENT_PROPS = [
   ["onMouseDownOutside", "mouseDownOutside"],
   // Files dragged in from outside the app (Finder)
   ["onFileDrop", "fileDrop"],
+  // In-app drag and drop between elements
+  ["onDragStart", "dragStart"],
+  ["onDragEnd", "dragEnd"],
+  ["onDragOver", "dragOver"],
+  ["onDragLeave", "dragLeave"],
+  ["onDrop", "drop"],
   // Keyboard events (require focus — tabIndex or autoFocus)
   ["onKeyDown", "keyDown"],
   ["onKeyUp", "keyUp"],

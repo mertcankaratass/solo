@@ -390,6 +390,9 @@ pub struct StyleDesc {
     /// Applied while files dragged in from outside the app hover over the
     /// element, e.g. from Finder. Pairs with the `fileDrop` event.
     pub file_drag_over: Option<Box<StyleDesc>>,
+    /// Applied while an in-app drag (a `draggable` element) hovers over the
+    /// element. Pairs with the `drop` event.
+    pub drag_over: Option<Box<StyleDesc>>,
 }
 
 /// Parse a color string (hex, rgb, etc.) to GPUI Hsla

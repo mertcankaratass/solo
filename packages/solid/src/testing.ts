@@ -26,6 +26,14 @@ interface NativeTestRendererApi {
   simulateMouseDown(x: number, y: number, button?: number, elementId?: number): void
   simulateMouseUp(x: number, y: number, button?: number, elementId?: number): void
   simulateMouseMove(x: number, y: number, pressedButton?: number, elementId?: number): void
+  simulateDrag(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    drop?: boolean,
+    elementId?: number
+  ): void
   simulateScrollWheel(x: number, y: number, deltaX: number, deltaY: number, elementId?: number): void
   simulateFileDragOver(paths: string[], x: number, y: number, elementId?: number): void
   simulateFileDrop(paths: string[], x: number, y: number, elementId?: number): void
@@ -81,6 +89,14 @@ interface SolidNativeTestRendererApi extends NativeTestRendererApi {
   nativeSimulateMouseDown(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseUp(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseMove(x: number, y: number, pressedButton?: number, elementId?: number): void
+  nativeSimulateDrag(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    drop?: boolean,
+    elementId?: number
+  ): void
   nativeSimulateScrollWheel(x: number, y: number, deltaX: number, deltaY: number, elementId?: number): void
   nativeSimulateFileDragOver(paths: string[], x: number, y: number, elementId?: number): void
   nativeSimulateFileDrop(paths: string[], x: number, y: number, elementId?: number): void
@@ -134,6 +150,19 @@ export interface SolidNativeTestRoot {
   nativeSimulateMouseDown(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseUp(x: number, y: number, button?: number, elementId?: number): void
   nativeSimulateMouseMove(x: number, y: number, pressedButton?: number, elementId?: number): void
+  /**
+   * Drag with the left button from `(fromX, fromY)` to `(toX, toY)`, as a
+   * user would, and drop there. `drop: false` leaves the drag hovering over
+   * the target, so `dragOver` styles apply.
+   */
+  nativeSimulateDrag(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    drop?: boolean,
+    elementId?: number
+  ): void
   /** Hold files dragged in from outside the app (Finder) over `(x, y)`. */
   nativeSimulateFileDragOver(paths: string[], x: number, y: number, elementId?: number): void
   /** Drop files from outside the app (Finder) at `(x, y)`. */
@@ -313,6 +342,13 @@ export function createSolidNativeTestRoot(): SolidNativeTestRoot {
       native.flush()
     },
 
+    nativeSimulateDrag(fromX, fromY, toX, toY, drop, elementId) {
+      native.flush()
+      native.simulateDrag(fromX, fromY, toX, toY, drop, elementId)
+      dispatchNativeEvents()
+      native.flush()
+    },
+
     nativeSimulateFileDragOver(paths, x, y, elementId) {
       native.flush()
       native.simulateFileDragOver(paths, x, y, elementId)
@@ -408,6 +444,7 @@ export function createSolidNativeTestRoot(): SolidNativeTestRoot {
         case "nativeSimulateMouseDown": return root.nativeSimulateMouseDown
         case "nativeSimulateMouseUp": return root.nativeSimulateMouseUp
         case "nativeSimulateMouseMove": return root.nativeSimulateMouseMove
+        case "nativeSimulateDrag": return root.nativeSimulateDrag
         case "nativeSimulateScrollWheel": return root.nativeSimulateScrollWheel
         case "nativeSimulateFileDragOver": return root.nativeSimulateFileDragOver
         case "nativeSimulateFileDrop": return root.nativeSimulateFileDrop

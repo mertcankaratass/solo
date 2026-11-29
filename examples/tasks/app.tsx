@@ -117,11 +117,20 @@ function TaskRow(props: {
   onToggle: () => void
   onDelete: () => void
   onOpenMenu: (anchor: ContextMenuAnchor) => void
+  /** Another row, carrying its task id, was dropped on this one. */
+  onDropTask: (sourceId: number) => void
 }) {
   return (
     <div
-      style={{ ...ROW_STYLE, hover: { backgroundColor: "#181825" } }}
+      style={{
+        ...ROW_STYLE,
+        hover: { backgroundColor: "#181825" },
+        dragOver: { backgroundColor: "#313244" },
+      }}
       testId={`task-${props.task().id}`}
+      draggable
+      dragData={props.task().id}
+      onDrop={(e) => props.onDropTask(e.data as number)}
       onMouseDown={(e) => {
         if (e.button === 2) {
           props.onOpenMenu(e)
@@ -390,6 +399,19 @@ export function TasksApp() {
   })
   const [menuStatus, setMenuStatus] = createSignal("idle")
 
+  // Drag a row onto another to move it to that row's place.
+  const moveTask = (sourceId: number, targetId: number) => {
+    if (sourceId === targetId) return
+    setTasks((state) => {
+      const next = [...state]
+      const from = next.findIndex((t) => t.id === sourceId)
+      const to = next.findIndex((t) => t.id === targetId)
+      if (from < 0 || to < 0) return next
+      next.splice(to, 0, ...next.splice(from, 1))
+      return next
+    })
+  }
+
   const openMenu = (taskId: number, anchor: ContextMenuAnchor) => {
     const task = tasks.find((t) => t.id === taskId)
     if (!task) return
@@ -556,6 +578,7 @@ export function TasksApp() {
                   setTasks((state) => state.filter((t) => t.id !== task().id))
                 }
                 onOpenMenu={(anchor) => openMenu(task().id, anchor)}
+                onDropTask={(sourceId) => moveTask(sourceId, task().id)}
               />
             )
           }}

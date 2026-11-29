@@ -8,6 +8,7 @@ mod custom_elements;
 mod credentials;
 mod desktop;
 mod diff;
+mod drag;
 mod dock;
 mod element_tree;
 mod file_dialogs;

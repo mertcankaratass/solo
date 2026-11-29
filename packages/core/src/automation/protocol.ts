@@ -122,6 +122,18 @@ export const methods = {
     params: pointSchema.extend({ pressedButton: buttonSchema }),
     result: okSchema,
   },
+  drag: {
+    params: v.object({
+      fromX: v.number(),
+      fromY: v.number(),
+      toX: v.number(),
+      toY: v.number(),
+      /** Release over the target; false leaves the drag hovering there. */
+      drop: v.boolean().optional(),
+      elementId: v.number().optional(),
+    }),
+    result: okSchema,
+  },
   scrollWheel: {
     params: pointSchema.extend({
       deltaX: v.number(),

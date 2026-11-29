@@ -59,6 +59,8 @@ supported case.
   it go to the web view, not to Solo. The elements underneath or around it
   receive no drop or highlight in that area.
 - Only incoming drops are supported. Dragging files out of the app is not.
+  Dragging elements within the app is separate: see `draggable` and
+  `onDrop` under "Drag and drop" in the README.
 
 ## Testing
 
