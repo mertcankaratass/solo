@@ -599,7 +599,7 @@ fn set(slot: &mut Hsla, value: &Option<String>) {
     }
 }
 
-fn with_alpha(mut color: Hsla, alpha: f32) -> Hsla {
+pub(crate) fn with_alpha(mut color: Hsla, alpha: f32) -> Hsla {
     color.a = alpha;
     color
 }

@@ -111,10 +111,10 @@ starts the native loop, and `index.app.js`, your app.
 
 ## What you can build
 
-**Elements.** `View`, `Text`, `Button` and `VirtualList` components, plus the
-native elements `div`, `text`, `img`, `svg`, `input`, `textarea`,
-`anchored`, `code`, `diff` (unified patches), `markdown` (GFM),
-`virtual-list` and `webview` (a real WKWebView on macOS, a WebKitGTK child
+**Elements.** `View`, `Text`, `Button`, `VirtualList` and `DataGrid`
+components, plus the native elements `div`, `text`, `img`, `svg`, `input`,
+`textarea`, `anchored`, `code`, `diff` (unified patches), `markdown` (GFM),
+`virtual-list`, `data-grid` and `webview` (a real WKWebView on macOS, a WebKitGTK child
 window on Linux/X11, WebView2 on Windows).
 
 **Styling.** A CSS-like subset (`StyleDesc`) applied natively: flexbox,
@@ -138,12 +138,41 @@ Rows outside the mounted range paint as placeholders at the estimated height,
 so a row can appear one frame after it scrolls into view. The row holding
 focus stays mounted.
 
+**Large tables.** `DataGrid` is for tables too wide or long for a list of
+row components, such as query results. It keeps the cell strings in native
+memory and paints only the cells in view, so scrolling runs no JavaScript.
+The app loads rows when the grid asks for them:
+
+```tsx
+let grid!: DataGridController
+<DataGrid
+  ref={(controller) => (grid = controller)}
+  columns={[{ key: "id", width: 80, align: "end" }, { key: "name" }, { key: "email" }]}
+  rowCount={total()}
+  frozenColumns={1}
+  onNeedRows={async ({ start, end }) => grid.setRows(start, await fetchRows(start, end))}
+/>
+```
+
+The header row and `frozenColumns` stay in place. Rows not loaded yet paint
+as placeholders. Cells are strings or `null`, which paints as NULL. Users
+can select cells by click, drag, Shift and Cmd/Ctrl-click, or with the
+arrow keys. Cmd/Ctrl+C copies the selected cells as tab-separated text, and
+dragging a header edge resizes a column. A `theme` prop sets its colours
+and font. The `ref` is a
+`ScrollController` whose `scrollToItem` takes a row, plus `setRows`,
+`clearRows`, `getSelection` and `setSelection`. On an M1 MacBook Pro,
+a 40-column grid scrolling at 3,000 px/s takes about 4 ms per frame (p95);
+the same table built on `VirtualList` takes about 40 ms. See
+[`examples/result-grid`](examples/result-grid) for 200,000 rows loaded in
+pages of 500.
+
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /
 `overscrollBehaviorY`) to stop it at an inner container.
 
 To scroll from code, take the `ref` of a `View` whose style scrolls, or of a
-`VirtualList`. It is a `ScrollController`:
+`VirtualList` or `DataGrid`. It is a `ScrollController`:
 
 ```tsx
 let results!: ScrollController
@@ -332,6 +361,7 @@ other Windows features above are not covered by a test.
 |---|---|
 | [`examples/solid-counter`](examples/solid-counter) | The smallest app |
 | [`examples/tasks`](examples/tasks) | A task manager: store state, keyed lists, scrolling, input, automation tests, packaging |
+| [`examples/result-grid`](examples/result-grid) | A `DataGrid` over 200,000 rows × 40 columns loaded in pages, with automation tests |
 | [`examples/webview-preview`](examples/webview-preview) | A native web view beside a native pane (macOS, Linux/X11) |
 
 GPUI comes from a pinned revision of upstream `zed-industries/zed`; see

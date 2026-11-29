@@ -571,11 +571,13 @@ impl SoloView {
         let offset = gpui::point(gpui::px(x), gpui::px(y));
         let applied = match self.virtual_lists.get(&id) {
             Some(entry) => entry.scroll_to_offset(offset),
-            None => self
-                .scroll_handles
-                .get(&id)
-                .map(|handle| handle.set_offset(offset))
-                .is_some(),
+            None => {
+                self.scroll_handles
+                    .get(&id)
+                    .map(|handle| handle.set_offset(offset))
+                    .is_some()
+                    || self.with_custom_element(id, |element| element.scroll_to(offset))
+            }
         };
         self.settle_pending_scroll(id, applied, PendingScroll::Offset(offset));
     }
@@ -591,8 +593,27 @@ impl SoloView {
                         handle.scroll_to_item(index);
                     }
                 })
-                .is_some();
+                .is_some()
+            || self.with_custom_element(id, |element| element.scroll_to_item(index));
         self.settle_pending_scroll(id, applied, PendingScroll::Item(index));
+    }
+
+    /// Run `f` on custom element `id`, creating it with its committed props
+    /// if it has not rendered yet. False when `id` is not a custom element.
+    fn with_custom_element(
+        &mut self,
+        id: u64,
+        f: impl FnOnce(&mut dyn crate::custom_elements::CustomElement) -> bool,
+    ) -> bool {
+        let tree_arc = self.tree.clone();
+        let tree = tree_arc.lock().unwrap();
+        let Some(element) = tree.elements.get(&id) else {
+            return false;
+        };
+        match self.custom_registry.sync(element) {
+            Some((instance, _)) => f(instance.as_mut()),
+            None => false,
+        }
     }
 
     /// The latest scroll request wins: one applied now drops an older
@@ -666,7 +687,10 @@ impl SoloView {
 
     pub(crate) fn scroll_offset(&self, id: u64) -> Option<[f64; 2]> {
         self.virtual_list_offset(id).or_else(|| {
-            let offset = self.scroll_handles.get(&id)?.offset();
+            let offset = match self.scroll_handles.get(&id) {
+                Some(handle) => handle.offset(),
+                None => self.custom_registry.get(id)?.scroll_offset()?,
+            };
             Some([
                 f64::from(f32::from(offset.x)),
                 f64::from(f32::from(offset.y)),
@@ -785,7 +809,7 @@ impl SoloView {
         let needs_focus = |element: &crate::retained_tree::RetainedElement| {
             is_member(element.id)
                 && ((has_commands && root_id == Some(element.id))
-                || matches!(element.element_type.as_str(), "input" | "textarea")
+                || matches!(element.element_type.as_str(), "input" | "textarea" | "data-grid")
                 || tab_index(element).is_some()
                 || element.events.contains("keyDown")
                 || element.events.contains("keyUp")

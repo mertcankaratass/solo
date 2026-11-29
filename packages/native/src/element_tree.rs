@@ -112,15 +112,26 @@ pub struct EventPayload {
     /// Line number on the post-change side. Populated for: `<diff>` lineClick.
     pub new_line: Option<f64>,
 
-    // ── Virtual list ─────────────────────────────────────────────────
-    /// First item index a data-driven `<virtual-list>` wants mounted.
-    /// Populated for: rangeChange.
+    // ── Virtual list and data grid ───────────────────────────────────
+    /// First item index a data-driven `<virtual-list>` wants mounted, or the
+    /// first row a `<data-grid>` needs. Populated for: rangeChange, needRows.
     pub range_start: Option<f64>,
-    /// One past the last item index to mount. Populated for: rangeChange.
+    /// One past the last item index to mount, or one past the last row a
+    /// `<data-grid>` needs. Populated for: rangeChange, needRows.
     pub range_end: Option<f64>,
     /// Item index of the row holding focus, which must stay mounted while it
     /// is out of range. Populated for: rangeChange, when a row has focus.
     pub focused_index: Option<f64>,
+
+    // ── Data grid ────────────────────────────────────────────────────
+    /// The selected cell ranges, primary last. Populated for: `<data-grid>`
+    /// selectionChange.
+    pub cell_ranges: Option<Vec<CellRangePayload>>,
+    /// The resized column's index. Populated for: `<data-grid>` columnResize.
+    pub column: Option<f64>,
+    /// The resized column's new width in pixels. Populated for:
+    /// `<data-grid>` columnResize.
+    pub width: Option<f64>,
 
     // ── File drop ────────────────────────────────────────────────────
     /// Absolute paths of the files and folders dropped from outside the app,
@@ -171,6 +182,17 @@ pub struct TextSelectionPayload {
     pub head: f64,
 }
 
+/// A rectangle of grid cells from `anchor` to `head`, both included. `head`
+/// is the corner a shift-move moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[napi(object)]
+pub struct CellRangePayload {
+    pub anchor_row: f64,
+    pub anchor_column: f64,
+    pub head_row: f64,
+    pub head_column: f64,
+}
+
 /// A caret's position and height in window coordinates (pixels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[napi(object)]
@@ -213,6 +235,9 @@ impl Default for EventPayload {
             range_start: None,
             range_end: None,
             focused_index: None,
+            cell_ranges: None,
+            column: None,
+            width: None,
             paths: None,
             urls: None,
             revision: None,

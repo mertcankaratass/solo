@@ -353,6 +353,8 @@ no `CHANGELOG.md`: the first release starts its history.
 
 - `examples/tasks` — dogfood task manager: store state, keyed list,
   scrolling, input composer, automation regression suite, diagnose driver.
+- `examples/result-grid` — `<data-grid>` over 200,000 rows × 40 columns,
+  loaded in pages of 500 through `onNeedRows`; automation suite.
 - `examples/solid-counter` — minimal counter window.
 - `examples/webview-preview` — embedded WKWebView (macOS) or WebKitGTK child
   window (Linux/X11) beside a fully native pane, driven by the three

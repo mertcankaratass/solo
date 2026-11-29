@@ -27,6 +27,7 @@ import {
   type InternalWebviewController,
 } from "./webview.js"
 import { createTextareaController } from "./textarea.js"
+import { createDataGridMethods } from "./data-grid.js"
 import { createScrollMethods } from "./scroll.js"
 
 // ── Node bookkeeping ─────────────────────────────────────────────────
@@ -137,6 +138,7 @@ const NATIVE_TYPES = new Set([
   "markdown",
   "virtual-list",
   "webview",
+  "data-grid",
 ])
 
 function applyProps(node: SoloSolidNode, props: Record<string, unknown>): void {
@@ -200,13 +202,25 @@ function link(parent: SoloSolidNode, node: SoloSolidNode, anchor: SoloSolidNode 
 // The ScrollController methods that `div` and `virtual-list` nodes inherit:
 // Solid passes the raw host node to `ref`, so their refs are controllers.
 const scrollMethods = createScrollMethods(getSoloRenderer, flushMutations)
+// `data-grid` nodes inherit the DataGridController methods, and through
+// them the scroll methods.
+const dataGridMethods = Object.setPrototypeOf(
+  createDataGridMethods(getSoloRenderer, flushMutations),
+  scrollMethods,
+) as object
+
+function prototypeFor(type: string): object {
+  if (type === "div" || type === "virtual-list") return scrollMethods
+  if (type === "data-grid") return dataGridMethods
+  return Object.prototype
+}
 
 export function createElement(tag: string, staticProps?: Record<string, unknown>): SoloSolidNode {
   const r = getSoloRenderer()
   const type = NATIVE_TYPES.has(tag) ? tag : "div"
   const node = {
     // A prototype, not own methods, so that no element allocates for them.
-    __proto__: type === "div" || type === "virtual-list" ? scrollMethods : Object.prototype,
+    __proto__: prototypeFor(type),
     id: nextId(),
     type,
     isText: false,

@@ -14,6 +14,9 @@ export const EVENT_PROPS = [
   ["onChange", "change"],
   ["onSelectionChange", "selectionChange"],
   ["onSubmit", "submit"],
+  // <data-grid> events
+  ["onNeedRows", "needRows"],
+  ["onColumnResize", "columnResize"],
   // <webview> events (macOS only)
   ["onLoad", "load"],
   ["onNavigation", "navigation"],

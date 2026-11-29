@@ -1,5 +1,6 @@
 /// Opt-in benchmark of a result grid built from Solid rows on VirtualList,
-/// to choose the DataGrid design (#170). Not a pass/fail test.
+/// which chose the DataGrid design (#170), and of the native `DataGrid`
+/// that design produced (#172). Not a pass/fail test.
 ///
 ///   cd packages/solid && SOLO_GRID_BENCH=1 bun run test -- grid-bench
 ///
@@ -19,6 +20,11 @@
 /// placeholder is a row inside the viewport that was not mounted when the
 /// frame was drawn, so it painted blank.
 ///
+/// The DataGrid runs use the same viewport, rows and speeds. Its rows are
+/// loaded by `onNeedRows` with `setRows`, which is the JS time; "mounted
+/// rows" does not apply, and a placeholder is a row in view that was not
+/// loaded when the frame was drawn.
+///
 /// Decision rule: path A (Solid DataGrid) if at 3,000 px/s, for both column
 /// counts, p95 frame time is at most 8.3 ms and no frame shows a
 /// placeholder. Otherwise path B (native <data-grid>).
@@ -33,8 +39,9 @@ import { handleSoloEvent } from "@solo/core"
 import { createSolidNativeTestRoot, hasNativeTestRenderer } from "../testing.js"
 import type { SolidNativeTestRoot } from "../testing.js"
 import { flushMutations } from "../runtime.js"
-import { Text, View, VirtualList } from "../components.js"
+import { DataGrid, Text, View, VirtualList } from "../components.js"
 import type { ScrollController } from "../scroll.js"
+import type { DataGridController } from "../data-grid.js"
 
 const run = hasNativeTestRenderer && process.env.SOLO_GRID_BENCH === "1"
 const describeBench = run ? describe : describe.skip
@@ -63,7 +70,7 @@ function percentile(values: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!
 }
 
-function summarize(label: string, columns: number, frames: Frame[]): string {
+function summarize(label: string, columns: number, frames: Frame[], elementsPerRow = columns + 2): string {
   const total = frames.map((frame) => frame.total)
   const js = frames.map((frame) => frame.js)
   const placeholderFrames = frames.filter((frame) => frame.placeholders > 0).length
@@ -73,7 +80,8 @@ function summarize(label: string, columns: number, frames: Frame[]): string {
     `| ${columns} | ${label} | ${frames.length} | ${percentile(total, 0.5).toFixed(1)} | ` +
     `${percentile(total, 0.95).toFixed(1)} | ${Math.max(...total).toFixed(1)} | ` +
     `${percentile(js, 0.5).toFixed(1)} | ${percentile(js, 0.95).toFixed(1)} | ` +
-    `${mounted} (${mounted * (columns + 2)}) | ${placeholderFrames} (max ${maxPlaceholders}) |`
+    `${elementsPerRow ? `${mounted} (${mounted * elementsPerRow})` : "—"} | ` +
+    `${placeholderFrames} (max ${maxPlaceholders}) |`
   )
 }
 
@@ -186,6 +194,107 @@ describeBench("result grid on VirtualList", () => {
         sweep.push(frame(() => container.scrollTo({ x: target, y: 0 }), rowsAt(0)))
       }
       report(summarize(`sweep ${SWEEP_SPEED} px/s`, columns, sweep))
+
+      started = performance.now()
+      t.unmount()
+      report(`| ${columns} | unmount | ${(performance.now() - started).toFixed(0)} ms | | | | | | | |`)
+    })
+  }
+})
+
+describeBench("result grid on DataGrid", () => {
+  beforeAll(() =>
+    report(
+      "| columns | run | frames | p50 ms | p95 ms | max ms | JS p50 | JS p95 | " +
+        "mounted rows (elements) | placeholder frames |\n" +
+        "|---|---|---|---|---|---|---|---|---|---|"
+    )
+  )
+
+  for (const columns of COLUMNS) {
+    it(`${columns} columns`, { timeout: 1_800_000 }, () => {
+      const loaded = new Uint8Array(ROWS)
+      let grid!: DataGridController
+      const definitions = Array.from({ length: columns }, (_, column) => ({
+        key: `c${column}`,
+        width: CELL_WIDTH,
+      }))
+      const load = ({ start, end }: { start: number; end: number }) => {
+        const rows: string[][] = []
+        for (let index = start; index < end; index++) {
+          rows.push(Array.from({ length: columns }, (_, column) => `R${index} C${column}`))
+          loaded[index] = 1
+        }
+        grid.setRows(start, rows)
+      }
+
+      const memoryBefore = process.memoryUsage()
+      let started = performance.now()
+      const t: SolidNativeTestRoot = createSolidNativeTestRoot()
+      t.render(() => (
+        <DataGrid
+          ref={(c) => (grid = c)}
+          columns={definitions}
+          rowCount={ROWS}
+          rowHeight={ROW_HEIGHT}
+          style={{ width: VIEW_WIDTH, height: VIEW_HEIGHT }}
+          onNeedRows={load}
+        />
+      ))
+      t.getPaintedText()
+      const mount = performance.now() - started
+      const memoryAfter = process.memoryUsage()
+
+      // The header takes a row, so the body is one row shorter.
+      const body = VIEW_HEIGHT - ROW_HEIGHT
+      const rowsAt = (y: number): [number, number] => [
+        Math.floor(y / ROW_HEIGHT),
+        Math.floor((y + body - 1) / ROW_HEIGHT),
+      ]
+
+      function frame(scroll: () => void, visible: [number, number]): Frame {
+        const start = performance.now()
+        scroll()
+        let placeholders = 0
+        for (let index = visible[0]; index <= visible[1]; index++) {
+          if (!loaded[index]) placeholders++
+        }
+        t.renderer.flush()
+        const drawn = performance.now()
+        for (const event of t.renderer.drainEvents()) handleSoloEvent(event)
+        flushSolid()
+        flushMutations()
+        const end = performance.now()
+        return { total: end - start, js: end - drawn, placeholders, mountedRows: 0 }
+      }
+
+      report(
+        `| ${columns} | mount | ${mount.toFixed(0)} ms | RSS +${((memoryAfter.rss - memoryBefore.rss) / 2 ** 20).toFixed(0)} MB | ` +
+          `JS heap +${((memoryAfter.heapUsed - memoryBefore.heapUsed) / 2 ** 20).toFixed(0)} MB | | | | | |`
+      )
+
+      for (const speed of SPEEDS) {
+        grid.scrollTo({ x: 0, y: 0 })
+        t.getPaintedText()
+        const step = speed / HZ
+        const frames: Frame[] = []
+        for (let index = 1; index <= FRAMES; index++) {
+          const y = index * step
+          frames.push(frame(() => grid.scrollTo({ x: 0, y }), rowsAt(y)))
+        }
+        report(summarize(`${speed} px/s`, columns, frames, 0))
+      }
+
+      grid.scrollTo({ x: 0, y: 0 })
+      t.getPaintedText()
+      const maxX = columns * CELL_WIDTH - VIEW_WIDTH
+      const step = SWEEP_SPEED / HZ
+      const sweep: Frame[] = []
+      for (let x = step; x < maxX + step; x += step) {
+        const target = Math.min(x, maxX)
+        sweep.push(frame(() => grid.scrollTo({ x: target, y: 0 }), rowsAt(0)))
+      }
+      report(summarize(`sweep ${SWEEP_SPEED} px/s`, columns, sweep, 0))
 
       started = performance.now()
       t.unmount()

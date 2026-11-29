@@ -5,12 +5,13 @@
 /// builds with plain tsc; compiled user JSX lands on the same ops anyway.
 
 import type { EventPayload } from "@solo/native"
-import type { StyleDesc } from "@solo/core"
+import type { SoloTheme, StyleDesc } from "@solo/core"
 import { createMemo, createSignal, For, merge, untrack } from "solid-js"
 import type { Accessor } from "solid-js"
 import { createComponent, universal } from "./runtime.js"
 import type { SoloSolidNode } from "./runtime.js"
 import type { ScrollController } from "./scroll.js"
+import type { CellRange, DataGridColumn, DataGridController } from "./data-grid.js"
 
 export interface ViewProps {
   style?: StyleDesc
@@ -224,6 +225,119 @@ export function VirtualList<T>(props: VirtualListProps<T>): SoloSolidNode {
       keyed: (mountedRow: MountedRow) => mountedRow.key,
       children: row,
     }),
+  })
+  return el
+}
+
+export interface DataGridProps {
+  columns: readonly DataGridColumn[]
+  /** How many rows the grid has, loaded or not. */
+  rowCount: number
+  /** The height of every row and of the header, in pixels. Default 24. */
+  rowHeight?: number
+  /** How many leading columns stay in place when the grid scrolls sideways. */
+  frozenColumns?: number
+  /** Rows above and below the view that `onNeedRows` asks for too. Default 20. */
+  overdraw?: number
+  /** Colours and fonts; cell text uses `fontSans` unless `style` sets a font. */
+  theme?: SoloTheme
+  /**
+   * Size and placement. The grid fills the size it is given and scrolls
+   * inside it, so give it a width and height or a flex size.
+   * `fontFamily` and `fontSize` set the cell font.
+   */
+  style?: StyleDesc
+  /** Stable locator id for automation and tests. */
+  testId?: string
+  /** Receives the grid's controller, which holds its rows. */
+  ref?: (controller: DataGridController) => void
+  /**
+   * Rows in view, or within `overdraw` of it, are not loaded: load the rows
+   * from `start` up to `end` and pass them to `setRows`. Rows already loaded
+   * may be inside the range. At most one per frame, and only when the range
+   * changed.
+   */
+  onNeedRows?: (range: { start: number; end: number }) => void
+  /** The selected ranges changed, primary last. At most one per frame. */
+  onSelectionChange?: (event: { ranges: CellRange[] }) => void
+  /** The user finished dragging column `column` (an index) to `width` pixels. */
+  onColumnResize?: (event: { column: number; key: string; width: number }) => void
+  /**
+   * Where the body is scrolled to changed, or how far it can scroll:
+   * `scrollX`/`scrollY` and `maxScrollX`/`maxScrollY` in pixels. At most one
+   * per frame.
+   */
+  onScrollChange?: (event: EventPayload) => void
+}
+
+/**
+ * A grid for large tables, such as query results. The native `<data-grid>`
+ * keeps the rows given to its controller's `setRows` and paints only the
+ * cells in view, with the header row and `frozenColumns` fixed in place.
+ * Rows not loaded yet paint as placeholders until `onNeedRows` loads them.
+ *
+ * Click, shift-click and drag select cells; Cmd-click (Ctrl-click off
+ * macOS) adds a range. Arrow keys, Page Up/Down and Home/End move the
+ * selection, with Shift to extend it, and Cmd/Ctrl+C copies the selected
+ * cells of loaded rows as tab-separated text. Dragging a header edge
+ * resizes its column. Editing, sorting and variable row heights are not
+ * supported.
+ */
+export function DataGrid(props: DataGridProps): SoloSolidNode {
+  const el = universal.createElement("data-grid")
+  universal.spread(el, {
+    get columns() {
+      return props.columns
+    },
+    get rowCount() {
+      return props.rowCount
+    },
+    get rowHeight() {
+      return props.rowHeight
+    },
+    get frozenColumns() {
+      return props.frozenColumns
+    },
+    get overdraw() {
+      return props.overdraw
+    },
+    get theme() {
+      return props.theme
+    },
+    get style() {
+      return props.style
+    },
+    get testId() {
+      return props.testId
+    },
+    get ref() {
+      return props.ref
+    },
+    get onNeedRows() {
+      const handler = props.onNeedRows
+      return handler && ((event: EventPayload) =>
+        handler({ start: event.rangeStart ?? 0, end: event.rangeEnd ?? 0 }))
+    },
+    get onSelectionChange() {
+      const handler = props.onSelectionChange
+      return handler && ((event: EventPayload) =>
+        handler({
+          ranges: (event.cellRanges ?? []).map((range) => ({
+            anchor: { row: range.anchorRow, column: range.anchorColumn },
+            head: { row: range.headRow, column: range.headColumn },
+          })),
+        }))
+    },
+    get onColumnResize() {
+      const handler = props.onColumnResize
+      return handler && ((event: EventPayload) => {
+        const column = event.column ?? 0
+        handler({ column, key: props.columns[column]?.key ?? "", width: event.width ?? 0 })
+      })
+    },
+    get onScrollChange() {
+      return props.onScrollChange
+    },
   })
   return el
 }

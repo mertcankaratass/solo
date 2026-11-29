@@ -586,6 +586,17 @@ export declare function addRecentDocument(path: string): void
 export declare function beep(): void
 
 /**
+ * A rectangle of grid cells from `anchor` to `head`, both included. `head`
+ * is the corner a shift-move moves.
+ */
+export interface CellRangePayload {
+  anchorRow: number
+  anchorColumn: number
+  headRow: number
+  headColumn: number
+}
+
+/**
  * Create a directory and any missing parents; succeeds when it already
  * exists. Native so that shipped app code stays off `node:fs`.
  */
@@ -737,17 +748,32 @@ export interface EventPayload {
   /** Line number on the post-change side. Populated for: `<diff>` lineClick. */
   newLine?: number
   /**
-   * First item index a data-driven `<virtual-list>` wants mounted.
-   * Populated for: rangeChange.
+   * First item index a data-driven `<virtual-list>` wants mounted, or the
+   * first row a `<data-grid>` needs. Populated for: rangeChange, needRows.
    */
   rangeStart?: number
-  /** One past the last item index to mount. Populated for: rangeChange. */
+  /**
+   * One past the last item index to mount, or one past the last row a
+   * `<data-grid>` needs. Populated for: rangeChange, needRows.
+   */
   rangeEnd?: number
   /**
    * Item index of the row holding focus, which must stay mounted while it
    * is out of range. Populated for: rangeChange, when a row has focus.
    */
   focusedIndex?: number
+  /**
+   * The selected cell ranges, primary last. Populated for: `<data-grid>`
+   * selectionChange.
+   */
+  cellRanges?: Array<CellRangePayload>
+  /** The resized column's index. Populated for: `<data-grid>` columnResize. */
+  column?: number
+  /**
+   * The resized column's new width in pixels. Populated for:
+   * `<data-grid>` columnResize.
+   */
+  width?: number
   /**
    * Absolute paths of the files and folders dropped from outside the app,
    * in the order the platform reports them. Paths that are not valid

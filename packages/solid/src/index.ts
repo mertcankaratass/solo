@@ -56,8 +56,9 @@ export { selectFiles, selectSavePath } from "./file-dialogs.js"
 export type { SelectFilesOptions, SelectSavePathOptions } from "./file-dialogs.js"
 export { createSystemAppearance } from "./system-appearance.js"
 export type { SystemAppearance } from "./system-appearance.js"
-export { View, Text, Button, VirtualList } from "./components.js"
-export type { ViewProps, TextProps, ButtonProps, VirtualListProps } from "./components.js"
+export { View, Text, Button, VirtualList, DataGrid } from "./components.js"
+export type { ViewProps, TextProps, ButtonProps, VirtualListProps, DataGridProps } from "./components.js"
+export type { CellPosition, CellRange, DataGridColumn, DataGridController } from "./data-grid.js"
 export {
   resetIdCounter,
   flushMutations,
@@ -65,7 +66,7 @@ export {
   getSoloRenderer,
 } from "./runtime.js"
 export type { SoloSolidNode } from "./runtime.js"
-export type { StyleDesc } from "@solo/core"
+export type { SoloTheme, StyleDesc } from "@solo/core"
 export type { EventPayload } from "@solo/native"
 export type {
   ApplyEditsResult,

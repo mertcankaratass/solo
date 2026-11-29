@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "packages/*",
+    "examples/result-grid",
     "examples/solid-counter",
     "examples/tasks",
     "examples/webview-preview"

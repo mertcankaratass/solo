@@ -16,6 +16,7 @@ use crate::renderer::EventCallback;
 
 pub mod anchored;
 pub mod code;
+pub mod data_grid;
 pub mod diff;
 pub mod img;
 pub mod input;
@@ -148,6 +149,26 @@ pub trait CustomElement: 'static {
         let _ = (ctx, args, window, cx);
         Err(format!("This element has no method {method:?}"))
     }
+
+    /// Where an element that scrolls itself is scrolled to, as a native
+    /// (negative) offset like a `ScrollHandle`'s. `None` when it does not
+    /// scroll.
+    fn scroll_offset(&self) -> Option<gpui::Point<gpui::Pixels>> {
+        None
+    }
+
+    /// Scroll to a native (negative) offset; false when the element does not
+    /// scroll.
+    fn scroll_to(&mut self, offset: gpui::Point<gpui::Pixels>) -> bool {
+        let _ = offset;
+        false
+    }
+
+    /// Scroll item `index` into view; false when the element has no items.
+    fn scroll_to_item(&mut self, index: usize) -> bool {
+        let _ = index;
+        false
+    }
 }
 
 /// Factory for creating CustomElement instances.
@@ -195,6 +216,7 @@ impl CustomElementRegistry {
         registry.register(Box::new(code::CodeFactory));
         registry.register(Box::new(diff::DiffFactory));
         registry.register(Box::new(markdown::MarkdownFactory));
+        registry.register(Box::new(data_grid::DataGridFactory));
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         registry.register(Box::new(webview::WebviewFactory));
         registry
@@ -261,6 +283,11 @@ impl CustomElementRegistry {
             instance.synced_revision = Some(element.revision);
         }
         Some((&mut instance.element, &instance.events))
+    }
+
+    /// The live instance for `id`, if one was created.
+    pub fn get(&self, id: u64) -> Option<&dyn CustomElement> {
+        self.instances.get(&id).map(|instance| instance.element.as_ref())
     }
 
     /// Called when Solid destroys an element.

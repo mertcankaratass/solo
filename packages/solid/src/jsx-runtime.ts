@@ -15,6 +15,7 @@ import type {
 } from "./webview.js"
 import type { TextareaController } from "./textarea.js"
 import type { ScrollController } from "./scroll.js"
+import type { DataGridController } from "./data-grid.js"
 
 export interface SoloIntrinsicProps {
   style?: StyleDesc
@@ -38,7 +39,7 @@ export interface SoloIntrinsicProps {
   onBlur?: (event: EventPayload) => void
   onScroll?: (event: EventPayload) => void
   /**
-   * A scroll container or `<virtual-list>`: where it is scrolled to changed,
+   * A scroll container, `<virtual-list>` or `<data-grid>`: where it is scrolled to changed,
    * or how far it can scroll. `scrollX`/`scrollY` are the painted offset and
    * `maxScrollX`/`maxScrollY` the extent, in pixels; an axis that does not
    * scroll has an extent of 0. At most one per frame, whatever moved it.
@@ -54,7 +55,8 @@ export interface SoloIntrinsicProps {
   /**
    * `<input>`/`<textarea>`: the selection or caret moved. `selections` holds
    * UTF-16 offsets, primary last; `caret` is where the primary caret is drawn,
-   * in window coordinates. At most one per frame.
+   * in window coordinates. `<data-grid>`: the selected cells changed;
+   * `cellRanges` holds them, primary last. At most one per frame.
    */
   onSelectionChange?: (event: EventPayload) => void
   /** `<input>`/`<textarea>`: the text was submitted. `value` is the text. */
@@ -118,6 +120,17 @@ export interface TextEditorProps extends SoloIntrinsicProps {
   ref?: (controller: TextareaController) => void
 }
 
+/// `<data-grid>`: the native grid behind `DataGrid`, which maps its events
+/// to plain objects. Use `DataGrid` unless you need the raw payloads.
+export interface DataGridElementProps extends SoloIntrinsicProps {
+  /** Stable controller for the mounted grid. */
+  ref?: (controller: DataGridController) => void
+  /** Rows from `rangeStart` up to `rangeEnd` are in view and not loaded. */
+  onNeedRows?: (event: EventPayload) => void
+  /** A column drag ended: column index `column` is now `width` pixels. */
+  onColumnResize?: (event: EventPayload) => void
+}
+
 export namespace JSX {
   // Solid's own element type, so <Show>, <For> and render() accept Solo JSX.
   export type Element = SolidElement
@@ -136,6 +149,7 @@ export namespace JSX {
     markdown: SoloIntrinsicProps
     "virtual-list": ScrollableProps
     webview: WebviewProps
+    "data-grid": DataGridElementProps
   }
 }
 

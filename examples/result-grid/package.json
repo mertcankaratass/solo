@@ -1,0 +1,23 @@
+{
+  "name": "result-grid",
+  "private": true,
+  "solo": {
+    "identifier": "dev.solo.result-grid"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "build:automation": "SOLO_AUTOMATION=1 vite build",
+    "dev": "solo dev",
+    "start": "vite build && bun dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@solo/solid": "workspace:^",
+    "solid-js": "2.0.0-rc.21"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "vitest": "^4.0.18"
+  }
+}
