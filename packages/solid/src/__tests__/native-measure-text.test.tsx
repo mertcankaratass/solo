@@ -33,14 +33,14 @@ describeNative("measureText", () => {
     expect(measured[1]).toBeLessThan(measured[2]!)
   })
 
-  it("follows the font, and measures the widest line", () => {
+  it("follows the font size, and measures the widest line", () => {
     createSolidNativeTestRoot()
-    const [regular, bold, large] = [
+    // Weight is covered by the painted comparison above: a font with no bold
+    // face, such as the Linux CI default, paints bold at the regular width.
+    const [regular, large] = [
       measureText(["Revenue"], { fontSize: 13 })[0]!,
-      measureText(["Revenue"], { fontSize: 13, fontWeight: "bold" })[0]!,
       measureText(["Revenue"], { fontSize: 26 })[0]!,
     ]
-    expect(bold).toBeGreaterThan(regular)
     // Not exactly twice: the system font changes its shapes with size.
     expect(large).toBeGreaterThan(regular * 1.8)
 
