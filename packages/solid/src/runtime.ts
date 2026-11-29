@@ -27,6 +27,7 @@ import {
   type InternalWebviewController,
 } from "./webview.js"
 import { createTextareaController } from "./textarea.js"
+import { createScrollMethods } from "./scroll.js"
 
 // ── Node bookkeeping ─────────────────────────────────────────────────
 
@@ -196,14 +197,21 @@ function link(parent: SoloSolidNode, node: SoloSolidNode, anchor: SoloSolidNode 
   else parent.lastChild = node
 }
 
+// The ScrollController methods that `div` and `virtual-list` nodes inherit:
+// Solid passes the raw host node to `ref`, so their refs are controllers.
+const scrollMethods = createScrollMethods(getSoloRenderer, flushMutations)
+
 export function createElement(tag: string, staticProps?: Record<string, unknown>): SoloSolidNode {
   const r = getSoloRenderer()
-  const node: SoloSolidNode = {
+  const type = NATIVE_TYPES.has(tag) ? tag : "div"
+  const node = {
+    // A prototype, not own methods, so that no element allocates for them.
+    __proto__: type === "div" || type === "virtual-list" ? scrollMethods : Object.prototype,
     id: nextId(),
-    type: NATIVE_TYPES.has(tag) ? tag : "div",
+    type,
     isText: false,
     ...unlinked(),
-  }
+  } as SoloSolidNode
   if (staticProps) validateWebviewProps(node, staticProps)
   nodesById.set(node.id, node)
   if (node.type === "webview") {

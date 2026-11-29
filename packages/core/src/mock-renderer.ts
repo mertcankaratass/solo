@@ -170,6 +170,23 @@ export class MockNativeRenderer implements NativeRenderer {
     return JSON.stringify(this.elementCallHandler(elementId, method, JSON.parse(argsJson)) ?? null)
   }
 
+  /** Native (negative) offsets set by `scrollTo`, which `getScrollOffset` returns. */
+  scrollOffsets = new Map<number, [number, number]>()
+
+  scrollTo(elementId: number, x: number, y: number): void {
+    this.record("scrollTo", elementId, x, y)
+    this.scrollOffsets.set(elementId, [x, y])
+  }
+
+  scrollToItem(elementId: number, index: number): void {
+    this.record("scrollToItem", elementId, index)
+  }
+
+  getScrollOffset(elementId: number): Array<number> | null {
+    this.record("getScrollOffset", elementId)
+    return this.scrollOffsets.get(elementId) ?? null
+  }
+
   applyBatch(json: string): Array<number> {
     const ops = JSON.parse(json) as [string, ...unknown[]][]
     const destroyed: number[] = []

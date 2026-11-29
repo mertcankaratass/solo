@@ -99,6 +99,14 @@ pub(super) struct RowRange {
 }
 
 impl VirtualListEntry {
+    /// Scroll to the native `offset`. Returns false when the list cannot take
+    /// it yet: before its first layout it scrolls only by row, so the offset
+    /// becomes a row through the estimated row height, and a list with no
+    /// estimate waits for its layout.
+    pub(super) fn scroll_to_offset(&self, offset: gpui::Point<gpui::Pixels>) -> bool {
+        scroll_list_to_offset(&self.state, self.config.estimated_item_height, offset)
+    }
+
     fn new(
         config: VirtualListConfig,
         child_ids: Vec<u64>,
@@ -451,6 +459,28 @@ pub(super) fn sync_virtual_list<'e>(
     }
 }
 
+fn scroll_list_to_offset(
+    state: &gpui::ListState,
+    estimated_item_height: Option<f32>,
+    offset: gpui::Point<gpui::Pixels>,
+) -> bool {
+    if state.viewport_bounds().size.height > gpui::px(0.0) {
+        state.set_offset_from_scrollbar(offset);
+        return true;
+    }
+    let Some(height) = estimated_item_height else {
+        return false;
+    };
+    let top = (-f32::from(offset.y)).max(0.0);
+    let item_ix = (top / height).floor();
+    // GPUI clamps an index past the end to the end.
+    state.scroll_to(gpui::ListOffset {
+        item_ix: item_ix as usize,
+        offset_in_item: gpui::px(top - item_ix * height),
+    });
+    true
+}
+
 pub(super) fn build_virtual_list(
     element: &crate::retained_tree::RetainedElement,
     ctx: &mut BuildCtx,
@@ -480,6 +510,7 @@ pub(super) fn build_virtual_list(
         });
     let inherited = ctx.inherited;
     let event_callback = ctx.event_callback.clone();
+    let pending_scroll = ctx.pending_scrolls.remove(&element.id);
     let entry = match ctx.virtual_lists.entry(element.id) {
         std::collections::hash_map::Entry::Occupied(entry)
             if entry.get().synced_revision == element.subtree_revision =>
@@ -502,6 +533,18 @@ pub(super) fn build_virtual_list(
     }
     let list_state = entry.state.clone();
     let estimated_height = config.estimated_item_height.map(gpui::px);
+    let unapplied_scroll = pending_scroll.filter(|scroll| match *scroll {
+        PendingScroll::Offset(offset) | PendingScroll::OffsetAfterLayout(offset) => {
+            !scroll_list_to_offset(&list_state, config.estimated_item_height, offset)
+        }
+        PendingScroll::Item(index) => {
+            list_state.scroll_to(gpui::ListOffset {
+                item_ix: index,
+                offset_in_item: gpui::px(0.0),
+            });
+            false
+        }
+    });
 
     let list_id = element.id;
     let (render_item, range): (Box<dyn Fn(usize, &mut gpui::Window, &mut gpui::App) -> gpui::AnyElement>, _) =
@@ -557,6 +600,20 @@ pub(super) fn build_virtual_list(
                 (Box::new(render), None)
             }
         };
+    // A list with no estimate takes an offset once it is laid out: keep it,
+    // and ask for one more frame, which lays the list out unless it has no
+    // height. After that it waits for a frame something else causes.
+    match unapplied_scroll {
+        Some(PendingScroll::Offset(offset)) => {
+            ctx.pending_scrolls
+                .insert(element.id, PendingScroll::OffsetAfterLayout(offset));
+            window.request_animation_frame();
+        }
+        Some(scroll) => {
+            ctx.pending_scrolls.insert(element.id, scroll);
+        }
+        None => {}
+    }
     let mut list = gpui::list(list_state.clone(), render_item)
         .with_sizing_behavior(gpui::ListSizingBehavior::Auto);
     if let Some(style) = element.style.as_ref() {

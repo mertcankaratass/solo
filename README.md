@@ -136,11 +136,28 @@ flex properties.
 
 Rows outside the mounted range paint as placeholders at the estimated height,
 so a row can appear one frame after it scrolls into view. The row holding
-focus stays mounted. `scrollToItem` takes an item index.
+focus stays mounted.
 
 **Scrolling.** Nested scroll containers pass wheel input to their ancestors.
 Set `overscrollBehavior: "contain"` (or `overscrollBehaviorX` /
 `overscrollBehaviorY`) to stop it at an inner container.
+
+To scroll from code, take the `ref` of a `View` whose style scrolls, or of a
+`VirtualList`. It is a `ScrollController`:
+
+```tsx
+let results!: ScrollController
+<VirtualList ref={(list) => (results = list)} items={rows()} renderRow={renderRow} />
+
+results.scrollToItem(500)      // the least scroll that shows item 500
+results.scrollTo({ y: 0 })     // an axis left out keeps its offset
+results.scrollOffset()         // { x, y }
+```
+
+Offsets are positive pixels, like DOM `scrollLeft`/`scrollTop`. An offset
+past the end is clamped to the content when the next frame lays it out. On
+a `View` that does not scroll, `scrollOffset()` returns `{ x: 0, y: 0 }`
+and the other methods do nothing.
 
 **Syntax highlighting.** Tree-sitter highlighting for `code`, `diff` and
 markdown code blocks is opt-in: build `@solo/native` with a `syntax-*`

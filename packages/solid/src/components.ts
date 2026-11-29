@@ -10,6 +10,7 @@ import { createMemo, createSignal, For, merge, untrack } from "solid-js"
 import type { Accessor } from "solid-js"
 import { createComponent, universal } from "./runtime.js"
 import type { SoloSolidNode } from "./runtime.js"
+import type { ScrollController } from "./scroll.js"
 
 export interface ViewProps {
   style?: StyleDesc
@@ -26,6 +27,11 @@ export interface ViewProps {
    * minimizes it as the user's macOS setting says. For app-drawn titlebars.
    */
   windowDragRegion?: boolean
+  /**
+   * Receives the view's `ScrollController`, which scrolls it from code once
+   * its style scrolls (`overflow`, `overflowX` or `overflowY: "scroll"`).
+   */
+  ref?: (controller: ScrollController) => void
 }
 
 /** A flex container. Maps to the native "div" element. */
@@ -99,6 +105,8 @@ export interface VirtualListProps<T> {
   style?: StyleDesc
   /** Stable locator id for automation and tests. */
   testId?: string
+  /** Receives the list's `ScrollController`; `scrollToItem` takes an item index. */
+  ref?: (controller: ScrollController) => void
 }
 
 /** Pixels of rows mounted before the list reports its first range. */
@@ -184,6 +192,9 @@ export function VirtualList<T>(props: VirtualListProps<T>): SoloSolidNode {
     },
     get testId() {
       return props.testId
+    },
+    get ref() {
+      return props.ref
     },
     onRangeChange: (event: EventPayload) =>
       setRange({

@@ -14,6 +14,7 @@ import type {
   WebviewNavigationRequestEvent,
 } from "./webview.js"
 import type { TextareaController } from "./textarea.js"
+import type { ScrollController } from "./scroll.js"
 
 export interface SoloIntrinsicProps {
   style?: StyleDesc
@@ -98,6 +99,12 @@ export interface WebviewProps extends SoloIntrinsicProps {
   ref?: (controller: WebviewController) => void
 }
 
+/// `<div>` and `<virtual-list>`: elements that can scroll.
+export interface ScrollableProps extends SoloIntrinsicProps {
+  /** Scrolls the element from code while its style scrolls. */
+  ref?: (controller: ScrollController) => void
+}
+
 /// `<input>` and `<textarea>`: native text editors.
 export interface TextEditorProps extends SoloIntrinsicProps {
   /** Stable controller for the mounted editor. */
@@ -109,7 +116,7 @@ export namespace JSX {
   export type Element = SolidElement
 
   export interface IntrinsicElements {
-    div: SoloIntrinsicProps
+    div: ScrollableProps
     text: SoloIntrinsicProps
     img: SoloIntrinsicProps
     svg: SoloIntrinsicProps
@@ -120,7 +127,7 @@ export namespace JSX {
     code: SoloIntrinsicProps
     diff: SoloIntrinsicProps
     markdown: SoloIntrinsicProps
-    "virtual-list": SoloIntrinsicProps
+    "virtual-list": ScrollableProps
     webview: WebviewProps
   }
 }

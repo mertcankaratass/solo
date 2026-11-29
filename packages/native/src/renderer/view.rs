@@ -4,6 +4,19 @@ use super::*;
 
 // ── GPUI View ────────────────────────────────────────────────────────
 
+/// A scroll that waits in `SoloView::pending_scrolls` for its element.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PendingScroll {
+    /// A native offset: negative pixels.
+    Offset(gpui::Point<gpui::Pixels>),
+    /// An offset for a virtual list with no estimated row height, which
+    /// already waited a frame for its first layout and waits on without
+    /// asking for more frames.
+    OffsetAfterLayout(gpui::Point<gpui::Pixels>),
+    /// A child or item index to bring into view.
+    Item(usize),
+}
+
 /// Scroll a retained child into view using its painted bounds.
 ///
 /// GPUI's `ScrollHandle::scroll_to_item` only tracks layout children that its
@@ -143,6 +156,10 @@ pub(crate) struct SoloView {
     pub(crate) selection: SharedSelection,
     /// Persistent measurement and scroll state for Solid-backed virtual lists.
     virtual_lists: HashMap<u64, VirtualListEntry>,
+    /// Scrolls requested before their element could take them: a scroll
+    /// container before the build that creates its handle, or a virtual list
+    /// before its first layout. The build applies them.
+    pub(crate) pending_scrolls: HashMap<u64, PendingScroll>,
     /// Motion / review clock. Live wall time unless automation freezes it.
     pub(crate) clock: crate::automation::AutomationClock,
     /// The single live system-appearance observer, when subscribed by Solid.
@@ -184,6 +201,7 @@ impl SoloView {
             motion_states: HashMap::new(),
             selection,
             virtual_lists: HashMap::new(),
+            pending_scrolls: HashMap::new(),
             clock: crate::automation::AutomationClock::new(),
             system_appearance_subscription: None,
             quit_hook: None,
@@ -430,6 +448,7 @@ impl SoloView {
             scroll_handles: &mut self.scroll_handles,
             custom_registry: &mut self.custom_registry,
             virtual_lists: &mut self.virtual_lists,
+            pending_scrolls: &mut self.pending_scrolls,
             motion_states: &mut self.motion_states,
             now,
             motion_active: &mut motion_active,
@@ -463,16 +482,6 @@ impl SoloView {
             item_ix: index,
             offset_in_item: gpui::px(0.0),
         });
-        true
-    }
-
-    fn set_virtual_list_offset(&self, id: u64, x: f32, y: f32) -> bool {
-        let Some(entry) = self.virtual_lists.get(&id) else {
-            return false;
-        };
-        entry
-            .state
-            .set_offset_from_scrollbar(gpui::point(gpui::px(x), gpui::px(y)));
         true
     }
 
@@ -528,25 +537,43 @@ impl SoloView {
     // One implementation of the scroll and focus calls for both renderers.
     // Callers repaint afterwards.
 
-    /// Set the offset of a virtual list or scroll container.
-    pub(crate) fn scroll_to(&self, id: u64, x: f32, y: f32) {
-        if self.set_virtual_list_offset(id, x, y) {
-            return;
-        }
-        if let Some(handle) = self.scroll_handles.get(&id) {
-            handle.set_offset(gpui::point(gpui::px(x), gpui::px(y)));
-        }
+    /// Set the offset of a virtual list or scroll container. One that cannot
+    /// take it yet gets it when it is built (see `pending_scrolls`).
+    pub(crate) fn scroll_to(&mut self, id: u64, x: f32, y: f32) {
+        let offset = gpui::point(gpui::px(x), gpui::px(y));
+        let applied = match self.virtual_lists.get(&id) {
+            Some(entry) => entry.scroll_to_offset(offset),
+            None => self
+                .scroll_handles
+                .get(&id)
+                .map(|handle| handle.set_offset(offset))
+                .is_some(),
+        };
+        self.settle_pending_scroll(id, applied, PendingScroll::Offset(offset));
     }
 
     /// Bring child `index` of a virtual list or scroll container into view.
-    pub(crate) fn scroll_to_item(&self, id: u64, index: usize) {
-        if self.scroll_virtual_list_to_item(id, index) {
-            return;
-        }
-        if let Some(handle) = self.scroll_handles.get(&id) {
-            if !scroll_retained_child_into_view(&self.tree, handle, id, index) {
-                handle.scroll_to_item(index);
-            }
+    pub(crate) fn scroll_to_item(&mut self, id: u64, index: usize) {
+        let applied = self.scroll_virtual_list_to_item(id, index)
+            || self
+                .scroll_handles
+                .get(&id)
+                .map(|handle| {
+                    if !scroll_retained_child_into_view(&self.tree, handle, id, index) {
+                        handle.scroll_to_item(index);
+                    }
+                })
+                .is_some();
+        self.settle_pending_scroll(id, applied, PendingScroll::Item(index));
+    }
+
+    /// The latest scroll request wins: one applied now drops an older
+    /// pending one, and one that cannot be applied replaces it.
+    fn settle_pending_scroll(&mut self, id: u64, applied: bool, scroll: PendingScroll) {
+        if applied {
+            self.pending_scrolls.remove(&id);
+        } else {
+            self.pending_scrolls.insert(id, scroll);
         }
     }
 
@@ -603,6 +630,8 @@ impl SoloView {
         self.scroll_handles
             .retain(|id, _| tree.elements.contains_key(id));
         self.virtual_lists
+            .retain(|id, _| tree.elements.contains_key(id));
+        self.pending_scrolls
             .retain(|id, _| tree.elements.contains_key(id));
         self.motion_states
             .retain(|id, _| tree.elements.contains_key(id));
@@ -803,6 +832,7 @@ impl gpui::Render for SoloView {
                     scroll_handles: &mut self.scroll_handles,
                     custom_registry: &mut self.custom_registry,
                     virtual_lists: &mut self.virtual_lists,
+                    pending_scrolls: &mut self.pending_scrolls,
                     motion_states: &mut self.motion_states,
                     now,
                     motion_active: &mut motion_active,

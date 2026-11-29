@@ -14,6 +14,7 @@ pub(crate) struct BuildCtx<'a> {
     pub scroll_handles: &'a mut HashMap<u64, gpui::ScrollHandle>,
     pub custom_registry: &'a mut CustomElementRegistry,
     pub(super) virtual_lists: &'a mut HashMap<u64, VirtualListEntry>,
+    pub pending_scrolls: &'a mut HashMap<u64, PendingScroll>,
     pub motion_states: &'a mut HashMap<u64, crate::motion::MotionState>,
     pub now: std::time::Instant,
     pub motion_active: &'a mut bool,
@@ -373,6 +374,13 @@ pub(crate) fn build_div(
                 .scroll_handles
                 .entry(element.id)
                 .or_insert_with(gpui::ScrollHandle::new);
+            match ctx.pending_scrolls.remove(&element.id) {
+                Some(PendingScroll::Offset(offset) | PendingScroll::OffsetAfterLayout(offset)) => {
+                    handle.set_offset(offset)
+                }
+                Some(PendingScroll::Item(index)) => handle.scroll_to_item(index),
+                None => {}
+            }
             el = el.track_scroll(handle);
 
             if contains_scroll_x || contains_scroll_y {
@@ -391,12 +399,15 @@ pub(crate) fn build_div(
                 });
             }
         } else {
-            // Element is no longer scrollable — remove stale handle.
+            // Element is no longer scrollable — remove stale handle. A scroll
+            // asked of it does nothing.
             ctx.scroll_handles.remove(&element.id);
+            ctx.pending_scrolls.remove(&element.id);
         }
     } else {
         // No style at all — remove stale handle if it existed.
         ctx.scroll_handles.remove(&element.id);
+        ctx.pending_scrolls.remove(&element.id);
     }
 
     // If a FocusHandle was pre-created for this element (by sync_focus_handles),

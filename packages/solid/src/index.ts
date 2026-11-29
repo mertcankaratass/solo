@@ -76,6 +76,7 @@ export type {
   TextHighlight,
   TextSelection,
 } from "./textarea.js"
+export type { ScrollController, ScrollOffset } from "./scroll.js"
 export type {
   WebviewController,
   WebviewNavigationRequestEvent,
