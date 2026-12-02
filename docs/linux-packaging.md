@@ -6,6 +6,13 @@ single server-bundle entry and the addon loads in-process.
 
 ## Build
 
+The quickest way to produce a tarball containing the compiled executable,
+`.desktop` entry and optional icon is `solo package` (configured from the
+`solo` block in `package.json`), which writes
+`dist/<slug>-<version>-linux-<arch>.tar.gz`.
+
+To build the executable by hand:
+
 ```sh
 # The native addon. `automation` is on by default; pass --no-default-features
 # to leave the automation server out of a shipped build.

@@ -1,7 +1,9 @@
 {
   "name": "tasks",
+  "version": "0.1.0",
   "private": true,
   "solo": {
+    "name": "Tasks",
     "identifier": "dev.solo.tasks"
   },
   "type": "module",
@@ -11,7 +13,7 @@
     "dev": "solo dev",
     "start": "vite build && bun dist/index.js",
     "diagnose": "bun run build:automation && bun diagnose-scroll.mts",
-    "package": "bun package.mts",
+    "package": "solo package",
     "test": "vitest run"
   },
   "dependencies": {

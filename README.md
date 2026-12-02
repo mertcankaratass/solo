@@ -440,18 +440,45 @@ screenshot tests.
 
 ## Shipping an app
 
-Build the app with Vite, then compile both output files into one executable
-with Bun:
+Configure your app metadata in `package.json` and run `solo package`:
+
+```json
+{
+  "name": "tasks",
+  "version": "0.1.0",
+  "solo": {
+    "name": "Tasks",
+    "identifier": "dev.solo.tasks",
+    "icon": "assets/icon.icns",
+    "urlSchemes": ["solo-tasks"]
+  }
+}
+```
+
+```bash
+solo package
+```
+
+- **macOS:** builds `dist/<Name>.app` (including `Info.plist`, icon, URL
+  schemes, and the context-menu helper when present) and a ULMO-compressed
+  `dist/<Name>.dmg`. Signs ad hoc by default; set `SOLO_SIGN_IDENTITY` (or
+  `APPLE_SIGN_IDENTITY`, plus optional `SOLO_ENTITLEMENTS`) to sign with a
+  Developer ID and hardened runtime. Add notarization credentials
+  (`SOLO_NOTARY_PROFILE`, or `APPLE_ID` + `APPLE_TEAM_ID` +
+  `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY` + `APPLE_API_KEY_ID` +
+  `APPLE_API_ISSUER`) to submit via `notarytool` and staple the `.dmg`.
+- **Linux:** compiles the executable with a freedesktop `.desktop` entry and
+  optional icon into `dist/<slug>-<version>-linux-<arch>.tar.gz`.
+
+To compile manually without `solo package`, build with Vite and list both
+outputs as Bun entrypoints (Bun embeds a Worker only when listed):
 
 ```bash
 vite build
 bun build dist/index.js dist/index.app.js --compile --minify --outfile MyApp
 ```
 
-Both files must be entrypoints, because Bun embeds a Worker only when it is
-listed. The native addon is embedded in the executable.
-[`examples/tasks/package.mts`](examples/tasks/package.mts) goes further and
-produces a signed `.app` and a `.dmg`.
+The native addon is embedded in the executable.
 
 An app can start Workers of its own. Import the Worker's module with
 `?worker&inline` so Vite bundles it into the app (add
