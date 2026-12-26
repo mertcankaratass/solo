@@ -12,7 +12,8 @@
 /// Drives `dist/`, built with `bun run build:automation`: a plain production
 /// build leaves stdio automation out.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -668,6 +669,151 @@ describe("tasks app automation", () => {
       await app.close()
     }
   }, 45_000)
+
+  it.runIf(process.platform === "win32")(
+    "shows windows on Windows even when launched with STARTF_USESHOWWINDOW = SW_HIDE",
+    () => {
+      // `bun run` and `Bun.$` spawn children on Windows with
+      // STARTUPINFO.wShowWindow = SW_HIDE. Launch each scenario in a fresh
+      // `Bun.$` child so every case starts with an unconsumed SW_HIDE.
+      const nativeIndex = fileURLToPath(new URL("../../packages/native/index.js", import.meta.url))
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-show-"))
+      const probePath = join(workDir, "probe.ts")
+      const wrapperPath = join(workDir, "wrapper.ts")
+      writeFileSync(
+        probePath,
+        `
+import { dlopen, FFIType } from "bun:ffi"
+import { SoloRenderer } from ${JSON.stringify(nativeIndex)}
+
+const user32 = dlopen("user32.dll", {
+  FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  IsWindowVisible: { args: [FFIType.ptr], returns: FFIType.i32 },
+  ShowWindow: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+})
+const wide = (text: string) => Buffer.from(text + "\\0", "utf16le")
+const find = (title: string) => user32.symbols.FindWindowW(wide("Zed::Window"), wide(title))
+const visible = (hwnd: number) => user32.symbols.IsWindowVisible(hwnd) !== 0
+
+const scenario = process.argv[2]
+const title = \`SoloWinShow_\${scenario}_\${process.pid}\`
+const renderer = new SoloRenderer()
+let result: Record<string, unknown> = {}
+
+if (scenario === "default") {
+  renderer.init({ title, width: 420, height: 320 })
+  const hwnd = find(title)
+  result = { found: hwnd !== 0, visible: hwnd !== 0 && visible(hwnd), size: renderer.getWindowSize() }
+} else if (scenario === "hidden-then-show") {
+  renderer.init({ title, width: 420, height: 320, show: false })
+  const hwnd = find(title)
+  const before = hwnd !== 0 && visible(hwnd)
+  renderer.showWindow()
+  const after = hwnd !== 0 && visible(hwnd)
+  result = { found: hwnd !== 0, before, after, size: renderer.getWindowSize() }
+} else if (scenario === "reshow-hidden") {
+  renderer.init({ title, width: 420, height: 320 })
+  const hwnd = find(title)
+  user32.symbols.ShowWindow(hwnd, 0) // SW_HIDE
+  const whileHidden = hwnd !== 0 && visible(hwnd)
+  renderer.showWindow()
+  const after = hwnd !== 0 && visible(hwnd)
+  result = { found: hwnd !== 0, whileHidden, after }
+} else if (scenario === "fullscreen") {
+  renderer.init({ title, width: 420, height: 320, fullscreen: true })
+  const hwnd = find(title)
+  result = {
+    found: hwnd !== 0,
+    visible: hwnd !== 0 && visible(hwnd),
+    fullscreen: renderer.isWindowFullscreen(),
+  }
+} else if (scenario === "hidden-fullscreen-then-show") {
+  renderer.init({ title, width: 420, height: 320, show: false, fullscreen: true })
+  const hwnd = find(title)
+  const before = hwnd !== 0 && visible(hwnd)
+  renderer.showWindow()
+  const after = hwnd !== 0 && visible(hwnd)
+  result = {
+    found: hwnd !== 0,
+    before,
+    after,
+    fullscreen: renderer.isWindowFullscreen(),
+  }
+} else if (scenario === "secondary-after-hidden-main") {
+  const secondaryTitle = \`\${title}_secondary\`
+  renderer.init({ title, width: 420, height: 320, show: false })
+  renderer.applyBatch(JSON.stringify([["createElement", 1, "div"]]))
+  renderer.openWindow(1, { title: secondaryTitle, width: 360, height: 300 })
+  const mainHwnd = find(title)
+  const secHwnd = find(secondaryTitle)
+  result = {
+    mainVisible: mainHwnd !== 0 && visible(mainHwnd),
+    secondaryFound: secHwnd !== 0,
+    secondaryVisible: secHwnd !== 0 && visible(secHwnd),
+  }
+}
+
+console.log(JSON.stringify(result))
+renderer.quitApplication()
+process.exit(0)
+`,
+      )
+      writeFileSync(
+        wrapperPath,
+        `import { $ } from "bun"\nawait $\`bun \${process.argv[2]} \${process.argv[3]}\`\n`,
+      )
+
+      const runScenario = (scenario: string): Record<string, unknown> => {
+        const res = spawnSync("bun", [wrapperPath, probePath, scenario], {
+          encoding: "utf8",
+          timeout: 15_000,
+        })
+        if (res.status !== 0) {
+          throw new Error(`Scenario ${scenario} failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        return JSON.parse(line)
+      }
+
+      try {
+        expect(runScenario("default")).toEqual({
+          found: true,
+          visible: true,
+          size: { width: 420, height: 320 },
+        })
+        expect(runScenario("hidden-then-show")).toEqual({
+          found: true,
+          before: false,
+          after: true,
+          size: { width: 420, height: 320 },
+        })
+        expect(runScenario("reshow-hidden")).toEqual({
+          found: true,
+          whileHidden: false,
+          after: true,
+        })
+        expect(runScenario("fullscreen")).toEqual({
+          found: true,
+          visible: true,
+          fullscreen: true,
+        })
+        expect(runScenario("hidden-fullscreen-then-show")).toEqual({
+          found: true,
+          before: false,
+          after: true,
+          fullscreen: true,
+        })
+        expect(runScenario("secondary-after-hidden-main")).toEqual({
+          mainVisible: false,
+          secondaryFound: true,
+          secondaryVisible: true,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
 
   /** Poll `getAllText` until some entry contains `needle`. */
   async function waitForText(app: App, needle: string): Promise<string[]> {
