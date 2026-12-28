@@ -288,6 +288,52 @@ mod application_lifecycle_tests {
         assert!(!should_toggle_window_zoom(true, true));
         assert!(!should_toggle_window_zoom(false, false));
     }
+
+    #[cfg(all(target_os = "windows", ui_thread))]
+    #[test]
+    fn ensure_win32_hwnd_visible_unhides_hidden_windows_and_ignores_visible_or_invalid_ones() {
+        use windows::core::w;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, IsWindowVisible, ShowWindow, SW_HIDE,
+            WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+
+        assert!(!ensure_win32_hwnd_visible(HWND(std::ptr::null_mut()), true));
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("SoloVisibilityUnitTest"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                160,
+                120,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("CreateWindowExW should create a hidden test window")
+        };
+
+        unsafe {
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(ensure_win32_hwnd_visible(hwnd, false));
+            assert!(IsWindowVisible(hwnd).as_bool());
+            assert!(!ensure_win32_hwnd_visible(hwnd, true));
+
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(ensure_win32_hwnd_visible(hwnd, true));
+            assert!(IsWindowVisible(hwnd).as_bool());
+
+            let _ = DestroyWindow(hwnd);
+            assert!(!ensure_win32_hwnd_visible(hwnd, true));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1750,6 +1796,177 @@ async fn run_ui_commands(
     cx.update(|cx| cx.quit());
 }
 
+#[cfg(ui_thread)]
+enum OpenedUiWindow {
+    New(gpui::WindowHandle<SoloView>),
+    Tab(gpui::WindowHandle<SoloView>),
+}
+
+/// Extract the Win32 `HWND` backing a GPUI window.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn win32_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // Called as the trait's method: on `&Window`, GPUI's own `window_handle`
+    // (an `AnyWindowHandle`) would be picked instead.
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    Some(windows::Win32::Foundation::HWND(
+        handle.hwnd.get() as *mut core::ffi::c_void
+    ))
+}
+
+/// Unhide `hwnd` if it is still invisible.
+///
+/// On Windows, runners such as `bun run` and `Bun.$` spawn child processes with
+/// `STARTUPINFO.dwFlags |= STARTF_USESHOWWINDOW` and `wShowWindow = SW_HIDE`.
+/// Windows honors that startup flag by overriding the process's first
+/// `SetWindowPlacement` / `ShowWindow(..., SW_SHOWNORMAL)` call with `SW_HIDE`,
+/// leaving the window positioned but hidden (`WS_VISIBLE` unset). `SW_SHOW` and
+/// `SW_SHOWNOACTIVATE` display the window in its current placement without
+/// un-maximizing it or inheriting `SW_HIDE`.
+///
+/// Must run on the UI thread outside any GPUI `App` or `Window` borrow:
+/// `ShowWindow` synchronously dispatches `WM_SHOWWINDOW`, which triggers
+/// GPUI's `draw_window` -> `request_frame`.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn ensure_win32_hwnd_visible(hwnd: windows::Win32::Foundation::HWND, focus: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, IsWindowVisible, ShowWindow, SW_SHOW, SW_SHOWNOACTIVATE,
+    };
+    // SAFETY: `hwnd` is checked with `IsWindow` on its owning UI thread before
+    // calling `ShowWindow`.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let cmd = if focus { SW_SHOW } else { SW_SHOWNOACTIVATE };
+        let _ = ShowWindow(hwnd, cmd);
+        if IsWindow(Some(hwnd)).as_bool() && !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, cmd);
+        }
+        true
+    }
+}
+
+/// Queue a foreground task on the `solo-ui` thread that unhides `window` if
+/// Win32 left it invisible, replays fullscreen/activation if unhiding was
+/// needed, and then notifies `done`.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn ensure_win32_window_visible_on_ui(
+    window: gpui::WindowHandle<SoloView>,
+    hwnd: Option<windows::Win32::Foundation::HWND>,
+    focus: bool,
+    fullscreen: bool,
+    done: Option<std::sync::mpsc::SyncSender<std::result::Result<(), String>>>,
+    cx: &mut gpui::App,
+) {
+    cx.spawn(async move |cx| {
+        if let Some(hwnd) = hwnd {
+            if ensure_win32_hwnd_visible(hwnd, focus) {
+                if fullscreen {
+                    let _ = window.update(cx, |_view, window, _cx| {
+                        if !window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        }
+                    });
+                }
+                if focus {
+                    let _ = window.update(cx, |_view, window, _cx| window.activate_window());
+                }
+                if let Some(done) = done {
+                    // Wait one foreground turn so any `toggle_fullscreen` or
+                    // `activate_window` task queued above settles before the
+                    // calling JS method returns.
+                    cx.spawn(async move |_| {
+                        done.send(Ok(())).ok();
+                    })
+                    .detach();
+                    return;
+                }
+            }
+        }
+        if let Some(done) = done {
+            done.send(Ok(())).ok();
+        }
+    })
+    .detach();
+}
+
+/// Activate `window`, and on Windows ensure its HWND is visible after GPUI's
+/// async `activate_window` / `set_window_placement` task runs.
+#[cfg(ui_thread)]
+fn activate_ui_window(
+    window: gpui::WindowHandle<SoloView>,
+    cx: &mut gpui::App,
+    done: Option<std::sync::mpsc::SyncSender<std::result::Result<(), String>>>,
+) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let hwnd = window
+        .update(cx, |_view, window, _cx| {
+            window.activate_window();
+            win32_hwnd(window)
+        })
+        .map_err(|error| Error::from_reason(error.to_string()))?;
+
+    #[cfg(not(target_os = "windows"))]
+    window
+        .update(cx, |_view, window, _cx| window.activate_window())
+        .map_err(|error| Error::from_reason(error.to_string()))?;
+
+    #[cfg(target_os = "windows")]
+    ensure_win32_window_visible_on_ui(window, hwnd, true, false, done, cx);
+
+    #[cfg(not(target_os = "windows"))]
+    if let Some(done) = done {
+        done.send(Ok(())).ok();
+    }
+    Ok(())
+}
+
+/// Finish opening a window on `solo-ui`: activate a tab host, or on Windows
+/// ensure a newly opened visible window was not left hidden by `SW_HIDE`.
+#[cfg(ui_thread)]
+fn finish_open_ui_window(
+    opened: OpenedUiWindow,
+    options: &WindowOptions,
+    done: Option<std::sync::mpsc::SyncSender<std::result::Result<(), String>>>,
+    cx: &mut gpui::App,
+) {
+    match opened {
+        OpenedUiWindow::Tab(host) => {
+            if let Err(error) = activate_ui_window(host, cx, done.clone()) {
+                if let Some(done) = done {
+                    done.send(Err(error.reason.clone())).ok();
+                }
+            }
+        }
+        OpenedUiWindow::New(window) => {
+            #[cfg(target_os = "windows")]
+            if options.show.unwrap_or(true) {
+                let hwnd = window
+                    .update(cx, |_view, window, _cx| win32_hwnd(window))
+                    .ok()
+                    .flatten();
+                ensure_win32_window_visible_on_ui(
+                    window,
+                    hwnd,
+                    options.focus.unwrap_or(true),
+                    options.fullscreen.unwrap_or(false),
+                    done,
+                    cx,
+                );
+                return;
+            }
+            let _ = (window, options);
+            if let Some(done) = done {
+                done.send(Ok(())).ok();
+            }
+        }
+    }
+}
+
 /// Open a window on the `solo-ui` app: the main window when `root` is none,
 /// else the window painting `root`'s subtree.
 #[cfg(ui_thread)]
@@ -1763,7 +1980,7 @@ fn open_window_in_app(
     options: &WindowOptions,
     clock: Option<crate::automation::AutomationClock>,
     cx: &mut gpui::App,
-) -> Result<gpui::WindowHandle<SoloView>> {
+) -> Result<OpenedUiWindow> {
     // Windows sharing a tabbing identifier become tabs of the first one:
     // Linux has no native tabs, so the host window paints them. The main
     // window neither hosts nor joins tabs on Linux (docs/multiple-windows.md),
@@ -1777,9 +1994,7 @@ fn open_window_in_app(
             })
             .map_err(|error| Error::from_reason(error.to_string()))?;
             UI_WINDOWS.with(|windows| windows.borrow_mut().push_tab(root, host, identifier));
-            host.update(cx, |_view, window, _cx| window.activate_window())
-                .map_err(|error| Error::from_reason(error.to_string()))?;
-            return Ok(host);
+            return Ok(OpenedUiWindow::Tab(host));
         }
     }
 
@@ -1814,13 +2029,16 @@ fn open_window_in_app(
             None => windows.main = Some(window),
         }
     });
-    Ok(window)
+    Ok(OpenedUiWindow::New(window))
 }
 
 /// Reopen the main window after it closed (a background app keeps the tree,
 /// so the new window paints its latest state).
 #[cfg(ui_thread)]
-fn reopen_main_window(cx: &mut gpui::App) -> Result<()> {
+fn reopen_main_window(
+    cx: &mut gpui::App,
+    done: Option<std::sync::mpsc::SyncSender<std::result::Result<(), String>>>,
+) -> Result<()> {
     let config = UI_APPLICATION.with(|state| {
         state.borrow().as_ref().map(|state| UiApplication {
             options: state.options.clone(),
@@ -1835,7 +2053,7 @@ fn reopen_main_window(cx: &mut gpui::App) -> Result<()> {
         .title
         .clone()
         .unwrap_or_else(|| "Solo".to_string());
-    let window = open_window_in_app(
+    let opened = open_window_in_app(
         None,
         config.tree,
         config.callback,
@@ -1845,9 +2063,10 @@ fn reopen_main_window(cx: &mut gpui::App) -> Result<()> {
         None,
         cx,
     )?;
-    window
-        .update(cx, |_view, window, _cx| window.activate_window())
-        .map_err(|error| Error::from_reason(error.to_string()))?;
+    let window = match opened {
+        OpenedUiWindow::New(window) | OpenedUiWindow::Tab(window) => window,
+    };
+    activate_ui_window(window, cx, done)?;
     cx.activate(true);
     Ok(())
 }
@@ -1938,16 +2157,13 @@ pub(crate) fn show_main_window_from_menu() -> Result<()> {
     post_ui_command(UiCommand::App(Box::new(|cx| {
         let open = UI_WINDOWS.with(|windows| windows.borrow().main);
         if let Some(window) = open {
-            if window
-                .update(cx, |_view, window, _cx| window.activate_window())
-                .is_ok()
-            {
+            if activate_ui_window(window, cx, None).is_ok() {
                 cx.activate(true);
                 return;
             }
             UI_WINDOWS.with(|windows| windows.borrow_mut().main = None);
         }
-        if let Err(error) = reopen_main_window(cx) {
+        if let Err(error) = reopen_main_window(cx, None) {
             log::error!("Failed to reopen the Solo window: {error}");
         }
     })))
@@ -2514,7 +2730,7 @@ impl SoloRenderer {
                         cx.set_prompt_builder(crate::prompt::renderer);
                         UI_APPLICATION.with(|state| *state.borrow_mut() = Some(application));
                         register_ui_lifecycle(cx);
-                        if let Err(error) = open_window_in_app(
+                        let opened = match open_window_in_app(
                             None,
                             tree,
                             callback.clone(),
@@ -2524,10 +2740,13 @@ impl SoloRenderer {
                             None,
                             cx,
                         ) {
-                            startup_sender.send(Err(error.reason.clone())).ok();
-                            cx.quit();
-                            return;
-                        }
+                            Ok(opened) => opened,
+                            Err(error) => {
+                                startup_sender.send(Err(error.reason.clone())).ok();
+                                cx.quit();
+                                return;
+                            }
+                        };
                         // A `menuBar` app outlives its windows, so it quits
                         // only when asked, and `showWindow` (or the status
                         // item's Open) brings the window back.
@@ -2548,8 +2767,8 @@ impl SoloRenderer {
                         if activate {
                             cx.activate(true);
                         }
-                        startup_sender.send(Ok(())).ok();
                         started.set(true);
+                        finish_open_ui_window(opened, &window_options, Some(startup_sender), cx);
                     });
                 }));
 
@@ -2682,15 +2901,24 @@ impl SoloRenderer {
                     view.clock.clone()
                 })
                 .ok();
-            let opened = self.query_app("opening a window", move |cx| {
-                open_window_in_app(
+            let (response, receiver) = sync_channel(1);
+            let sent = self.send_ui_command(UiCommand::App(Box::new(move |cx| {
+                match open_window_in_app(
                     Some(root), tree, callback, selection, title, &options, clock, cx,
-                )
-            });
+                ) {
+                    Ok(opened) => finish_open_ui_window(opened, &options, Some(response), cx),
+                    Err(error) => {
+                        response.send(Err(error.reason.clone())).ok();
+                    }
+                }
+            })));
+            let opened = sent
+                .and_then(|()| wait_ui(receiver, Some("opening a window")))
+                .and_then(|result| result.map_err(Error::from_reason));
             if opened.is_err() {
                 self.tree.lock().unwrap().window_roots.retain(|id| *id != root);
             }
-            return opened.map(drop);
+            return opened;
         }
 
         #[cfg(not(any(target_os = "macos", ui_thread)))]
@@ -2713,29 +2941,38 @@ impl SoloRenderer {
         #[cfg(ui_thread)]
         {
             let target = WindowTarget::from_arg(window_id)?;
-            let activated = self.query_window(target, Some("showing the window"), {
-                |_view, window, _cx| window.activate_window()
-            });
-            if activated.is_ok() {
-                self.query_app("activating the application", |cx| cx.activate(true))?;
-                return Ok(());
-            }
-            match target {
-                WindowTarget::Root(root) => {
-                    return Err(Error::from_reason(format!("Window {root} is not open")))
-                }
-                WindowTarget::Main => {}
-            }
-            // The main window closed: a background app reopens it.
             let (response, receiver) = sync_channel(1);
             self.send_ui_command(UiCommand::App(Box::new(move |cx| {
-                response
-                    .send(reopen_main_window(cx).map_err(|error| error.reason.clone()))
-                    .ok();
+                let open = UI_WINDOWS.with(|windows| windows.borrow().handle(target).ok());
+                if let Some(window) = open {
+                    match activate_ui_window(window, cx, Some(response.clone())) {
+                        Ok(()) => {
+                            cx.activate(true);
+                            return;
+                        }
+                        Err(_) if matches!(target, WindowTarget::Main) => {
+                            UI_WINDOWS.with(|windows| windows.borrow_mut().main = None);
+                        }
+                        Err(error) => {
+                            response.send(Err(error.reason.clone())).ok();
+                            return;
+                        }
+                    }
+                }
+                match target {
+                    WindowTarget::Root(root) => {
+                        response.send(Err(format!("Window {root} is not open"))).ok();
+                    }
+                    WindowTarget::Main => {
+                        if let Err(error) = reopen_main_window(cx, Some(response.clone())) {
+                            response.send(Err(error.reason.clone())).ok();
+                        }
+                    }
+                }
             })))?;
-            let reopened: std::result::Result<(), String> =
+            let shown: std::result::Result<(), String> =
                 wait_ui(receiver, Some("showing the window"))?;
-            return reopened.map_err(Error::from_reason);
+            return shown.map_err(Error::from_reason);
         }
 
         #[cfg(not(any(target_os = "macos", ui_thread)))]
