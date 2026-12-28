@@ -277,7 +277,9 @@ describe("packageApp", () => {
       join(root, "dist", "Tasks.app"),
     ])
     expect(calls.some((c) => c.command === "xcrun")).toBe(false)
-    expect(calls.some((c) => c.command === "hdiutil" && c.args.includes("ULMO"))).toBe(true)
+    const hdiutil = calls.find((c) => c.command === "hdiutil")
+    expect(hdiutil?.args).toContain("ULMO")
+    expect(hdiutil?.args[hdiutil.args.indexOf("-fs") + 1]).toBe("HFS+")
   })
 
   it("signs with Developer ID using default JIT entitlements when SOLO_ENTITLEMENTS is unset and notarizes/staples the .dmg", () => {
@@ -336,6 +338,8 @@ describe("packageApp", () => {
     expect(capturedEntitlements).toBe(DEFAULT_MACOS_ENTITLEMENTS)
     expect(capturedEntitlements).toContain("com.apple.security.cs.allow-jit")
     expect(capturedEntitlements).toContain("com.apple.security.cs.allow-unsigned-executable-memory")
+    // Without it the hardened runtime refuses the ad-hoc signed native addon.
+    expect(capturedEntitlements).toContain("com.apple.security.cs.disable-library-validation")
     // Temporary default entitlements plist is removed after signing.
     expect(existsSync(entitlementsFile)).toBe(false)
 

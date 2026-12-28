@@ -521,8 +521,10 @@ solo package
   `dist/<Name>.dmg`. Signs ad hoc by default; set `SOLO_SIGN_IDENTITY` (or
   `APPLE_SIGN_IDENTITY`, plus optional `SOLO_ENTITLEMENTS`) to sign with a
   Developer ID and hardened runtime (when `SOLO_ENTITLEMENTS` is unset, Solo
-  supplies default JIT entitlements for the main executable so Bun's
-  JavaScriptCore keeps JIT enabled). Add notarization credentials
+  supplies default entitlements for the main executable: JIT for Bun's
+  JavaScriptCore, and `com.apple.security.cs.disable-library-validation`,
+  without which the app can't load Solo's native addon and quits at launch; a
+  custom file must include them too). Add notarization credentials
   (`SOLO_NOTARY_PROFILE`, or `APPLE_ID` + `APPLE_TEAM_ID` +
   `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY` + `APPLE_API_KEY_ID` +
   `APPLE_API_ISSUER`) to submit via `notarytool` and staple the `.dmg`.

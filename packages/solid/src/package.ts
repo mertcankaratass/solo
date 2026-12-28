@@ -48,7 +48,9 @@ export interface PackageConfig {
 /**
  * Default entitlements for Developer ID + hardened runtime macOS builds.
  * Bun's JavaScriptCore falls back to interpreter-only execution (~9x slower)
- * under `--options runtime` unless JIT memory is allowed.
+ * under `--options runtime` unless JIT memory is allowed. The compiled app
+ * also unpacks and loads the ad-hoc signed `@solo/native` addon, which library
+ * validation refuses because it isn't signed by the app's team.
  */
 export const DEFAULT_MACOS_ENTITLEMENTS = [
   '<?xml version="1.0" encoding="UTF-8"?>',
@@ -58,6 +60,8 @@ export const DEFAULT_MACOS_ENTITLEMENTS = [
   "  <key>com.apple.security.cs.allow-jit</key>",
   "  <true/>",
   "  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>",
+  "  <true/>",
+  "  <key>com.apple.security.cs.disable-library-validation</key>",
   "  <true/>",
   "</dict>",
   "</plist>",
@@ -455,9 +459,11 @@ function packageMacos(
   try {
     exec("ditto", [bundle, join(staging, `${config.name}.app`)], config.root)
     symlink("/Applications", join(staging, "Applications"))
+    // hdiutil sizes an APFS image too small for the executable ("No space left
+    // on device" on macOS 15), so ask for HFS+.
     exec(
       "hdiutil",
-      ["create", "-quiet", "-volname", config.name, "-srcfolder", staging, "-format", "ULMO", "-ov", dmg],
+      ["create", "-quiet", "-volname", config.name, "-srcfolder", staging, "-fs", "HFS+", "-format", "ULMO", "-ov", dmg],
       config.root,
     )
   } finally {
