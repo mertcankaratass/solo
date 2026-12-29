@@ -11,8 +11,13 @@ let active: Map<string, { enabled: boolean; run: () => void }> | undefined
 const reopenListeners = new Set<() => void>()
 
 /**
- * Reactively set the app-defined items of the Dock icon's menu (macOS), shown
- * above the items macOS adds itself. The owner removes them when disposed.
+ * Reactively set the app-defined items of the Dock icon's menu (macOS, shown
+ * above the items macOS adds itself) or the taskbar Jump List (Windows). The
+ * owner removes them when disposed.
+ *
+ * On Windows, Jump List tasks have no disabled, checked, or static-status
+ * states: disabled actions and `status` items are omitted, and `checked` is
+ * ignored. Separators between enabled actions are kept.
  */
 export function configureDockMenu(source: () => readonly DockMenuItem[]): () => void {
   if (!getOwner()) throw new Error("Configure the Dock menu inside a Solid component or owner")

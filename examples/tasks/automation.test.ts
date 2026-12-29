@@ -1879,6 +1879,98 @@ if (scenario === "menubar-lifecycle-and-tray") {
     45_000,
   )
 
+  it.runIf(process.platform === "win32")(
+    "publishes Windows Jump List via setDockMenu and routes --solo-dock-action to the running instance",
+    async () => {
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-dock-"))
+      const probePath = join(workDir, "probe.mjs")
+      const nativePath = fileURLToPath(
+        new URL("../../packages/native/index.js", import.meta.url),
+      )
+
+      writeFileSync(
+        probePath,
+        `import { spawnSync } from "node:child_process"
+import { createRequire } from "node:module"
+
+const require = createRequire(import.meta.url)
+const native = require(${JSON.stringify(nativePath)})
+const { SoloRenderer, setDockMenu } = native
+
+const events = []
+const renderer = new SoloRenderer((err, event) => {
+  if (err || !event) return
+  events.push(event)
+})
+renderer.init({ title: \`Solo Dock Probe \${process.pid}\`, width: 320, height: 220 })
+
+const waitUntil = async (fn, ms = 5000) => {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (fn()) return true
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return false
+}
+
+setDockMenu(JSON.stringify([
+  { type: "action", token: "ping", label: "Ping Running App", enabled: true, checked: false },
+  { type: "separator" },
+  { type: "action", token: "disabled", label: "Disabled Item", enabled: false, checked: false },
+  { type: "status", label: "Status Label" },
+]))
+
+const enabledLaunch = spawnSync(process.execPath, [process.argv[1], "--solo-dock-action", "ping"], {
+  encoding: "utf8",
+  timeout: 10_000,
+})
+const gotPingAction = await waitUntil(() =>
+  events.some((e) => e.elementId === 0 && e.eventType === "dockMenuAction" && e.value === "ping"),
+)
+
+const disabledLaunch = spawnSync(process.execPath, [process.argv[1], "--solo-dock-action", "disabled"], {
+  encoding: "utf8",
+  timeout: 10_000,
+})
+await new Promise((r) => setTimeout(r, 200))
+const ignoredDisabledAction = !events.some(
+  (e) => e.elementId === 0 && e.eventType === "dockMenuAction" && e.value === "disabled",
+)
+
+setDockMenu("[]")
+
+console.log(JSON.stringify({
+  enabledExitZero: enabledLaunch.status === 0,
+  gotPingAction,
+  disabledExitZero: disabledLaunch.status === 0,
+  ignoredDisabledAction,
+}))
+process.exit(0)
+`,
+      )
+
+      try {
+        const res = spawnSync("bun", [probePath], {
+          encoding: "utf8",
+          timeout: 30_000,
+        })
+        if (res.status !== 0) {
+          throw new Error(`setDockMenu probe failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        expect(JSON.parse(line)).toEqual({
+          enabledExitZero: true,
+          gotPingAction: true,
+          disabledExitZero: true,
+          ignoredDisabledAction: true,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    35_000,
+  )
+
   /** Poll `getAllText` until some entry contains `needle`. */
   async function waitForText(app: App, needle: string): Promise<string[]> {
     const deadline = Date.now() + 10_000

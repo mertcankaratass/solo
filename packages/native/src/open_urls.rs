@@ -258,7 +258,7 @@ mod linux {
 
     /// The JS entry this process runs, when Bun or Node owns the executable.
     /// The same detection as `exec_command` uses.
-    fn js_entry() -> Option<PathBuf> {
+    pub(super) fn js_entry() -> Option<PathBuf> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         let path = Path::new(script_argument(&arguments)?);
         Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
@@ -754,17 +754,78 @@ mod windows {
         });
     }
 
+    /// Flag used by Windows Jump List tasks to invoke a Dock menu item in the
+    /// running instance.
+    const DOCK_ACTION_FLAG: &str = "--solo-dock-action";
+
+    #[cfg(test)]
+    static TEST_DOCK_ACTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn receive_dock_action(token: String) {
+        #[cfg(test)]
+        TEST_DOCK_ACTIONS.lock().unwrap().push(token.clone());
+        crate::dock::receive_windows_dock_action(token);
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(untagged)]
+    enum PipeMessage {
+        Urls(Vec<String>),
+        Launch {
+            #[serde(default)]
+            urls: Vec<String>,
+            #[serde(rename = "dockAction", default)]
+            dock_action: Option<String>,
+        },
+    }
+
+    /// Extract the `--solo-dock-action <token>` (or `=<token>`) value from
+    /// launch arguments, if present.
+    fn launch_dock_action_from(arguments: &[String]) -> Option<String> {
+        let mut iter = arguments.iter();
+        while let Some(argument) = iter.next() {
+            if argument == DOCK_ACTION_FLAG {
+                return iter.next().filter(|value| !value.is_empty()).cloned();
+            }
+            if let Some(value) = argument.strip_prefix("--solo-dock-action=") {
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn launch_dock_action() -> Option<String> {
+        let arguments: Vec<String> = std::env::args().skip(1).collect();
+        launch_dock_action_from(&arguments)
+    }
+
     /// The URLs and files this process was started with. A URL argument is
     /// taken as is; an absolute path that exists becomes a `file://` URL, as
-    /// macOS delivers files. Flags are ignored.
+    /// macOS delivers files. Flags (and `--solo-dock-action`'s value) are ignored.
     fn launch_urls() -> Vec<String> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         let script = script_argument(&arguments);
-        arguments
-            .iter()
-            .filter(|argument| Some(argument.as_str()) != script.as_deref())
-            .filter_map(|argument| argument_url(argument))
-            .collect()
+        let mut urls = Vec::new();
+        let mut skip_next = false;
+        for argument in &arguments {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if argument == DOCK_ACTION_FLAG {
+                skip_next = true;
+                continue;
+            }
+            if Some(argument.as_str()) == script {
+                continue;
+            }
+            if let Some(url) = argument_url(argument) {
+                urls.push(url);
+            }
+        }
+        urls
     }
 
     fn argument_url(argument: &str) -> Option<String> {
@@ -809,7 +870,7 @@ mod windows {
         is_script(Path::new(first)).then_some(first.as_str())
     }
 
-    fn js_entry() -> Option<PathBuf> {
+    pub(super) fn js_entry() -> Option<PathBuf> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         let path = Path::new(script_argument(&arguments)?);
         Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
@@ -994,11 +1055,17 @@ mod windows {
         }
     }
 
-    /// Send `urls` to the instance listening on `pipe`. `Ok(false)` means
-    /// nothing is listening. A pipe that another user owns is an error:
-    /// sending to it would hand that user the URLs, and treating it as
-    /// absent would let it block this app from listening.
-    fn forward_to_running_instance(pipe: &str, sid: &str, urls: &[String]) -> Result<bool> {
+    /// Send `urls` and an optional `dock_action` token to the instance
+    /// listening on `pipe`. `Ok(false)` means nothing is listening. A pipe
+    /// that another user owns is an error: sending to it would hand that user
+    /// the launch payload, and treating it as absent would let it block this
+    /// app from listening.
+    fn forward_launch_to_running_instance(
+        pipe: &str,
+        sid: &str,
+        urls: &[String],
+        dock_action: Option<&str>,
+    ) -> Result<bool> {
         let Ok(mut file) = open_pipe(pipe) else {
             return Ok(false);
         };
@@ -1008,20 +1075,37 @@ mod windows {
                 "Cannot claim single-instance launches: {pipe} is owned by another user"
             )));
         }
+        let message = match dock_action {
+            Some(token) => PipeMessage::Launch {
+                urls: urls.to_vec(),
+                dock_action: Some(token.to_string()),
+            },
+            None => PipeMessage::Urls(urls.to_vec()),
+        };
         let request =
-            serde_json::to_vec(&urls).map_err(|error| Error::from_reason(error.to_string()))?;
+            serde_json::to_vec(&message).map_err(|error| Error::from_reason(error.to_string()))?;
         use std::io::Write;
         file.write_all(&request)
             .map_err(|error| Error::from_reason(format!("Cannot reach the running app: {error}")))?;
         Ok(true)
     }
 
-    fn forward_to_running_instance_with_retry(pipe: &str, sid: &str, urls: &[String]) -> Result<bool> {
+    #[cfg(test)]
+    fn forward_to_running_instance(pipe: &str, sid: &str, urls: &[String]) -> Result<bool> {
+        forward_launch_to_running_instance(pipe, sid, urls, None)
+    }
+
+    fn forward_launch_to_running_instance_with_retry(
+        pipe: &str,
+        sid: &str,
+        urls: &[String],
+        dock_action: Option<&str>,
+    ) -> Result<bool> {
         for attempt in 0..10 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            if forward_to_running_instance(pipe, sid, urls)? {
+            if forward_launch_to_running_instance(pipe, sid, urls, dock_action)? {
                 return Ok(true);
             }
         }
@@ -1061,8 +1145,17 @@ mod windows {
         if file.take(MAX_REQUEST).read_to_end(&mut request).is_err() {
             return;
         }
-        if let Ok(urls) = serde_json::from_slice::<Vec<String>>(&request) {
-            receive(urls);
+        match serde_json::from_slice::<PipeMessage>(&request) {
+            Ok(PipeMessage::Urls(urls)) => receive(urls),
+            Ok(PipeMessage::Launch { urls, dock_action }) => {
+                if !urls.is_empty() {
+                    receive(urls);
+                }
+                if let Some(token) = dock_action {
+                    receive_dock_action(token);
+                }
+            }
+            Err(_) => {}
         }
     }
 
@@ -1139,11 +1232,12 @@ mod windows {
 
     pub(super) fn claim_single_instance() -> Result<bool> {
         let urls = launch_urls();
+        let dock_action = launch_dock_action();
         let sid = current_user_sid()
             .ok_or_else(|| Error::from_reason("Cannot read the current user's SID"))?;
         let pipe = pipe_name(&sid);
 
-        if forward_to_running_instance(&pipe, &sid, &urls)? {
+        if forward_launch_to_running_instance(&pipe, &sid, &urls, dock_action.as_deref())? {
             return Ok(false);
         }
 
@@ -1153,7 +1247,12 @@ mod windows {
                 Ok(true)
             }
             PipeListenerResult::AlreadyExists => {
-                if forward_to_running_instance_with_retry(&pipe, &sid, &urls)? {
+                if forward_launch_to_running_instance_with_retry(
+                    &pipe,
+                    &sid,
+                    &urls,
+                    dock_action.as_deref(),
+                )? {
                     Ok(false)
                 } else {
                     Err(Error::from_reason(
@@ -1311,6 +1410,21 @@ mod windows {
             false
         }
 
+        fn wait_for_pending_dock_action(token: &str) -> bool {
+            for _ in 0..100 {
+                if TEST_DOCK_ACTIONS
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|received| received == token)
+                {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        }
+
         #[test]
         fn only_the_first_instance_claims_the_pipe() {
             let sid = current_user_sid().unwrap();
@@ -1382,7 +1496,39 @@ mod windows {
             let pipe = test_pipe("absent");
             assert!(!forward_to_running_instance(&pipe, &sid, &["solo-test://x".into()]).unwrap());
         }
+
+        #[test]
+        fn extracts_dock_action_from_launch_arguments() {
+            assert_eq!(
+                launch_dock_action_from(&["--solo-dock-action".into(), "7".into()]).as_deref(),
+                Some("7")
+            );
+            assert_eq!(
+                launch_dock_action_from(&["--solo-dock-action=12".into()]).as_deref(),
+                Some("12")
+            );
+            assert_eq!(
+                launch_dock_action_from(&["myapp://note/1".into()]),
+                None
+            );
+        }
+
+        #[test]
+        fn forwards_dock_action_over_named_pipe() {
+            let sid = current_user_sid().unwrap();
+            let pipe = test_pipe("dock-action");
+            assert!(matches!(start_named_pipe_listener(&pipe, &sid), PipeListenerResult::Started));
+            assert!(
+                forward_launch_to_running_instance(&pipe, &sid, &[], Some("99")).unwrap()
+            );
+            assert!(wait_for_pending_dock_action("99"));
+        }
     }
+}
+
+#[cfg(all(target_os = "windows", ui_thread))]
+pub(crate) fn windows_js_entry() -> Option<std::path::PathBuf> {
+    windows::js_entry()
 }
 
 #[cfg(all(not(target_os = "macos"), unix, ui_thread))]
