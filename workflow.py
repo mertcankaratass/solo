@@ -236,11 +236,12 @@ def check(stage):
         run(ctx, "bun", "install")
         run(ctx, "bun", "run", "build:release:full", cwd=NATIVE)
         restore_generated_bindings(ctx)
-        # The single-instance named pipe is Windows-only code. The lib tests
+        # The single-instance named pipe is Windows-only code, and the saved
+        # appearance is UI-thread code that macOS does not compile. The lib tests
         # need test-support (gpui test contexts, syntax grammars), as on macOS.
         run(
             ctx, "cargo", "nextest", "run", "--locked", "--features", "test-support",
-            "--lib", "open_urls::", cwd=NATIVE,
+            "--lib", "open_urls::", "appearance_changes_", cwd=NATIVE,
         )  # fmt: skip
         load_binding(ctx, "solo-native.win32-x64-msvc.node")
         run(ctx, "bun", "run", "build", cwd="packages/solid")
