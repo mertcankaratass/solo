@@ -43,10 +43,11 @@ it have no effect.
 macOS delivers drops through AppKit's dragging destination protocol. Linux
 uses the windowing backend's own protocol: X11's XDND (GPUI's X11 client
 handles `XdndEnter`/`XdndDrop` and turns the URIs into `ExternalPaths`), and
-Wayland's `wl_data_device` drag-and-drop on the compositor's side. Both paths
-produce the same `ExternalPaths` value, so `onFileDrop`, `event.paths` and
-`fileDragOver` behave identically. Windows builds carry the same wiring but
-are untested.
+Wayland's `wl_data_device` drag-and-drop on the compositor's side. Windows
+uses OLE drag and drop (GPUI's Windows backend registers an `IDropTarget` on
+the window, reads `CF_HDROP` paths, and maps screen coordinates into logical
+window coordinates). All three paths produce the same `ExternalPaths` value,
+so `onFileDrop`, `event.paths` and `fileDragOver` behave identically.
 
 Drops from some file managers arrive as plain text rather than `text/uri-list`.
 GPUI exposes only URI lists, so those drops are ignored; Solo does not guess
