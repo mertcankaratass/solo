@@ -514,7 +514,7 @@ as it does on macOS, with these differences:
 
 ## Limits
 
-- Secondary window opening, cross-window state, resizing, maximize, fullscreen, and guarded close requests are tested on macOS, Windows, and Linux (headless Xvfb CI verifies resizing and close; window managers handle maximize and fullscreen).
+- Secondary window opening, cross-window state, resizing, maximize, fullscreen, minimize, document markers, window tabs, screens, and guarded close requests are tested on macOS, Windows, and Linux (headless Xvfb CI verifies resizing and close; window managers handle maximize and fullscreen).
 - File dialogs, the debug overlay, screenshots and clock control in the
   automation protocol use the main window.
 

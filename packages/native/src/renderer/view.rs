@@ -1201,9 +1201,9 @@ impl gpui::Render for SoloView {
             window.request_animation_frame();
         }
 
-        // Linux has no native window tabs, so a window that other windows
-        // joined paints the strip itself (see `renderer::tabs`).
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        // Linux and Windows have no native window tabs, so a window that other
+        // windows joined paints the strip itself (see `renderer::tabs`).
+        #[cfg(ui_thread)]
         let result = if self.tabs.len() > 1 {
             super::tabs::tabbed(self, result, &theme, cx)
         } else {

@@ -1,10 +1,10 @@
-//! The tab strip for Linux windows that share a tabbing identifier.
+//! The tab strip for Linux and Windows windows that share a tabbing identifier.
 //!
-//! Neither X11 nor Wayland groups windows into tabs; GTK and libadwaita apps
-//! draw their own (`AdwTabView`). Solo does the same: windows opened with the
-//! same `tabbingIdentifier` join one native window, which paints a strip above
-//! the selected tab's tree. Every tab keeps the window API it had as a native
-//! window of its own — `setTitle`, document state, close requests, events.
+//! Neither Linux (X11/Wayland) nor Windows groups top-level windows into native
+//! tabs; Solo draws its own strip above the selected tab's tree. Windows opened
+//! with the same `tabbingIdentifier` join one native window, and every tab keeps
+//! the window API it had as a native window of its own — `setTitle`, document
+//! state, close requests, events.
 
 use gpui::prelude::*;
 use gpui::{px, AnyElement, ClickEvent, SharedString};
