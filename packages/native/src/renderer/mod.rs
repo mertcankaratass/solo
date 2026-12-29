@@ -2946,6 +2946,14 @@ impl SoloRenderer {
             self.send_ui_command(UiCommand::App(Box::new(move |cx| {
                 let open = UI_WINDOWS.with(|windows| windows.borrow().handle(target).ok());
                 if let Some(window) = open {
+                    if let WindowTarget::Root(root) = target {
+                        let _ = window.update(cx, |view, window, cx| {
+                            if view.tab().root != Some(root) {
+                                view.activate_tab(root);
+                                refresh_view(window, cx);
+                            }
+                        });
+                    }
                     match activate_ui_window(window, cx, Some(response.clone())) {
                         Ok(()) => {
                             cx.activate(true);

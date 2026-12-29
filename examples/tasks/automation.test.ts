@@ -919,9 +919,8 @@ try {
   renderer.flush()
   const editedAfterSet = renderer.isWindowDocumentEdited(1)
   const pathAfterSet = renderer.getWindowDocumentPath(1)
-  const titleAfterEdited = await waitUntil(() => windowTitle(docHwnd) === \`*\${docTitle}\`)
-    ? windowTitle(docHwnd)
-    : windowTitle(docHwnd)
+  await waitUntil(() => windowTitle(docHwnd) === \`*\${docTitle}\`)
+  const titleAfterEdited = windowTitle(docHwnd)
 
   let relativePathRejected = false
   try {
@@ -935,9 +934,8 @@ try {
   renderer.flush()
   const editedAfterClear = renderer.isWindowDocumentEdited(1)
   const pathAfterClear = renderer.getWindowDocumentPath(1)
-  const titleAfterClear = await waitUntil(() => windowTitle(docHwnd) === docTitle)
-    ? windowTitle(docHwnd)
-    : windowTitle(docHwnd)
+  await waitUntil(() => windowTitle(docHwnd) === docTitle)
+  const titleAfterClear = windowTitle(docHwnd)
 
   renderer.closeWindow(1)
 
@@ -987,6 +985,14 @@ try {
   const tabStripPainted =
     painted.includes(tabOneTitle) && painted.includes(\`*\${tabTwoTitle}\`)
 
+  // Focusing an inactive tab switches the active tab and window title.
+  renderer.showWindow(2)
+  renderer.flush()
+  const switchedToTabOne = await waitUntil(() => windowTitle(tabHostHwnd) === tabOneTitle)
+  renderer.showWindow(3)
+  renderer.flush()
+  const switchedBackToTabTwo = await waitUntil(() => windowTitle(tabHostHwnd) === \`*\${tabTwoTitle}\`)
+
   // Closing tab 3 leaves tab 2 alive in the same host HWND.
   renderer.closeWindow(3)
   renderer.flush()
@@ -1018,6 +1024,8 @@ try {
     noSeparateTabOneHwnd,
     editedTabTitleMatches,
     tabStripPainted,
+    switchedToTabOne,
+    switchedBackToTabTwo,
     revertedToTabOne,
   }))
 } finally {
@@ -1057,6 +1065,8 @@ try {
           noSeparateTabOneHwnd: true,
           editedTabTitleMatches: true,
           tabStripPainted: true,
+          switchedToTabOne: true,
+          switchedBackToTabTwo: true,
           revertedToTabOne: true,
         })
       } finally {
