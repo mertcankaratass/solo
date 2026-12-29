@@ -416,17 +416,12 @@ export function TasksApp() {
       level: "warning",
       buttons: ["Delete", "Keep", "Cancel"],
     })
-    let concurrent = "pending"
-    void showAlert({ message: "Second alert" }).then(
-      () => {
-        concurrent = "allowed"
-      },
-      (err) => {
-        concurrent = String(err).includes("already open") ? "rejected" : `error:${String(err)}`
-      },
+    const second = showAlert({ message: "Second alert" }).then(
+      () => "allowed",
+      (err) => (String(err).includes("already open") ? "rejected" : `error:${String(err)}`),
     )
     void first.then(
-      (index) => setAlertStatus(`answer:${index};concurrent:${concurrent}`),
+      async (index) => setAlertStatus(`answer:${index};concurrent:${await second}`),
       (err) => setAlertStatus(`error:${String(err)}`),
     )
   }

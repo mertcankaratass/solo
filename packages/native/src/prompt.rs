@@ -1,13 +1,10 @@
-//! Solo's own in-window prompt renderer.
+//! Solo's own in-window prompt renderer (Linux and Windows).
 //!
-//! `PlatformWindow::prompt` returns `None` on Linux, so `Window::prompt` falls
-//! back to gpui's `FallbackPromptRenderer`. That renderer draws clickable
-//! buttons but handles no keys: an alert can be clicked, never answered with
-//! Enter or Escape.
-//!
-//! Solo installs this renderer instead (`init_threaded` and the test renderer).
-//! It keeps gpui's overlay contract — a full-window view that emits
-//! `PromptResponse(index)` — and adds:
+//! `PlatformWindow::prompt` returns `None` on Linux, and gpui's fallback
+//! renderer ignores Enter/Escape. Installing this renderer on `ui_thread`
+//! platforms (`init_threaded` and the test renderer) gives Linux and Windows
+//! the same in-window overlay — matching the window's light/dark appearance —
+//! while keeping gpui's overlay contract (`PromptResponse(index)`):
 //!
 //! - Enter answers the first button that is not the cancel button.
 //! - Escape answers the cancel button; with no cancel button, the only button.
