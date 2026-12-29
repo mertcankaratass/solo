@@ -394,6 +394,19 @@ mod application_lifecycle_tests {
             assert!(!IsWindowVisible(hwnd).as_bool());
             assert!(!hide_win32_hwnd(hwnd));
 
+            // Restoring a maximized peer window without activation (`SW_SHOWNA`)
+            // must preserve its maximized state instead of un-maximizing it.
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::SW_MAXIMIZE,
+            );
+            assert!(windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool());
+            assert!(hide_win32_hwnd(hwnd));
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(ensure_win32_hwnd_visible(hwnd, false));
+            assert!(IsWindowVisible(hwnd).as_bool());
+            assert!(windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool());
+
             let _ = DestroyWindow(hwnd);
             assert!(!hide_win32_hwnd(hwnd));
         }
@@ -1896,8 +1909,9 @@ fn win32_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND>
 /// Windows honors that startup flag by overriding the process's first
 /// `SetWindowPlacement` / `ShowWindow(..., SW_SHOWNORMAL)` call with `SW_HIDE`,
 /// leaving the window positioned but hidden (`WS_VISIBLE` unset). `SW_SHOW` and
-/// `SW_SHOWNOACTIVATE` display the window in its current placement without
-/// un-maximizing it or inheriting `SW_HIDE`.
+/// `SW_SHOWNA` display the window in its current placement and maximized/
+/// minimized state without inheriting `SW_HIDE` (unlike `SW_SHOWNOACTIVATE`,
+/// which restores maximized or minimized windows to their normal size).
 ///
 /// Must run on the UI thread outside any GPUI `App` or `Window` borrow:
 /// `ShowWindow` synchronously dispatches `WM_SHOWWINDOW`, which triggers
@@ -1905,7 +1919,7 @@ fn win32_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND>
 #[cfg(all(target_os = "windows", ui_thread))]
 fn ensure_win32_hwnd_visible(hwnd: windows::Win32::Foundation::HWND, focus: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindow, IsWindowVisible, ShowWindow, SW_SHOW, SW_SHOWNOACTIVATE,
+        IsWindow, IsWindowVisible, ShowWindow, SW_SHOW, SW_SHOWNA,
     };
     // SAFETY: `hwnd` is checked with `IsWindow` on its owning UI thread before
     // calling `ShowWindow`.
@@ -1913,7 +1927,7 @@ fn ensure_win32_hwnd_visible(hwnd: windows::Win32::Foundation::HWND, focus: bool
         if !IsWindow(Some(hwnd)).as_bool() || IsWindowVisible(hwnd).as_bool() {
             return false;
         }
-        let cmd = if focus { SW_SHOW } else { SW_SHOWNOACTIVATE };
+        let cmd = if focus { SW_SHOW } else { SW_SHOWNA };
         let _ = ShowWindow(hwnd, cmd);
         if IsWindow(Some(hwnd)).as_bool() && !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, cmd);

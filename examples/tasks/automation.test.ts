@@ -1901,12 +1901,16 @@ const user32 = dlopen("user32.dll", {
   FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u64 },
   IsWindow: { args: [FFIType.u64], returns: FFIType.i32 },
   IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 },
+  IsZoomed: { args: [FFIType.u64], returns: FFIType.i32 },
+  ShowWindow: { args: [FFIType.u64, FFIType.i32], returns: FFIType.i32 },
 })
 
+const SW_MAXIMIZE = 3
 const toWide = (s) => Buffer.from(s + "\\0", "utf16le")
 const findByTitle = (title) => Number(user32.symbols.FindWindowW(null, toWide(title)))
 const isWindow = (hwnd) => hwnd !== 0 && user32.symbols.IsWindow(hwnd) !== 0
 const isVisible = (hwnd) => hwnd !== 0 && user32.symbols.IsWindowVisible(hwnd) !== 0
+const isZoomed = (hwnd) => hwnd !== 0 && user32.symbols.IsZoomed(hwnd) !== 0
 
 const waitUntil = async (fn, ms = 5000) => {
   const deadline = Date.now() + ms
@@ -1944,6 +1948,9 @@ const secHwnd = await (async () => {
 
 const visibleBeforeHide = isVisible(mainHwnd) && isVisible(secHwnd)
 
+user32.symbols.ShowWindow(secHwnd, SW_MAXIMIZE)
+const maximizedBeforeHide = await waitUntil(() => isZoomed(secHwnd))
+
 hideApplication()
 const hiddenBoth = await waitUntil(() => !isVisible(mainHwnd) && !isVisible(secHwnd))
 const stillExistWhileHidden = isWindow(mainHwnd) && isWindow(secHwnd)
@@ -1964,14 +1971,17 @@ try {
 
 renderer.showWindow()
 const restoredBoth = await waitUntil(() => isVisible(mainHwnd) && isVisible(secHwnd))
+const stillMaximizedAfterRestore = isZoomed(secHwnd)
 
 console.log(JSON.stringify({
   visibleBeforeHide,
+  maximizedBeforeHide,
   hiddenBoth,
   stillExistWhileHidden,
   hideOthersRejected: hideOthersError.includes("only on macOS"),
   showAllRejected: showAllError.includes("only on macOS"),
   restoredBoth,
+  stillMaximizedAfterRestore,
 }))
 process.exit(0)
 `,
@@ -1988,11 +1998,13 @@ process.exit(0)
         const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
         expect(JSON.parse(line)).toEqual({
           visibleBeforeHide: true,
+          maximizedBeforeHide: true,
           hiddenBoth: true,
           stillExistWhileHidden: true,
           hideOthersRejected: true,
           showAllRejected: true,
           restoredBoth: true,
+          stillMaximizedAfterRestore: true,
         })
       } finally {
         rmSync(workDir, { recursive: true, force: true })
