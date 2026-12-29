@@ -268,19 +268,20 @@ mod tests {
 
     #[test]
     fn parses_save_options_and_uses_current_directory_default() {
-        let options = parse_save_options_with_default(
-            r#"{"suggestedName":"Notes 世界.md","initialDirectory":"/tmp/Newsprint Exports"}"#,
-            Path::new("/tmp/default"),
-        )
-        .unwrap();
+        let temp = std::env::temp_dir();
+        let exports = temp.join("Newsprint Exports");
+        let default_dir = temp.join("default");
+        let json = serde_json::json!({
+            "suggestedName": "Notes 世界.md",
+            "initialDirectory": exports.to_string_lossy(),
+        })
+        .to_string();
+        let options = parse_save_options_with_default(&json, &default_dir).unwrap();
         assert_eq!(options.suggested_name.as_deref(), Some("Notes 世界.md"));
-        assert_eq!(
-            options.initial_directory,
-            PathBuf::from("/tmp/Newsprint Exports")
-        );
+        assert_eq!(options.initial_directory, exports);
 
-        let options = parse_save_options_with_default("{}", Path::new("/tmp/default")).unwrap();
-        assert_eq!(options.initial_directory, PathBuf::from("/tmp/default"));
+        let options = parse_save_options_with_default("{}", &default_dir).unwrap();
+        assert_eq!(options.initial_directory, default_dir);
     }
 
     #[test]

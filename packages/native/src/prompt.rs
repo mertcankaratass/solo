@@ -18,8 +18,9 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, hsla, px, App, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptButton,
-    PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle, Window,
+    div, hsla, px, App, Context, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent,
+    PromptButton, PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle,
+    Window, WindowAppearance,
 };
 
 use crate::text::chrome_text;
@@ -83,9 +84,21 @@ impl Focusable for SoloPrompt {
     }
 }
 
+/// Theme and secondary-button surface colors matching the window's appearance.
+fn prompt_colors(appearance: WindowAppearance) -> (Theme, Hsla, Hsla) {
+    match appearance {
+        WindowAppearance::Light | WindowAppearance::VibrantLight => {
+            (Theme::light(), neutral(0.92), neutral(0.86))
+        }
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => {
+            (Theme::dark(), neutral(0.20), neutral(0.26))
+        }
+    }
+}
+
 impl Render for SoloPrompt {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::dark();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (theme, secondary_bg, secondary_hover_bg) = prompt_colors(window.appearance());
         let default = default_button(&self.buttons);
         let detail = self.detail.clone();
         let buttons = self.buttons.clone();
@@ -157,9 +170,9 @@ impl Render for SoloPrompt {
                                                 .hover(|style| style.opacity(0.9))
                                         })
                                         .when(!is_default, |this| {
-                                            this.bg(neutral(0.20))
+                                            this.bg(secondary_bg)
                                                 .text_color(theme.text)
-                                                .hover(|style| style.bg(neutral(0.26)))
+                                                .hover(move |style| style.bg(secondary_hover_bg))
                                         })
                                         .child(chrome_text(button.label().clone(), None)),
                                     index,
@@ -222,5 +235,15 @@ mod tests {
     #[test]
     fn escape_ignores_an_alert_without_a_cancel_button() {
         assert_eq!(cancel_button(&buttons(&["Save", "Don't Save"])), None);
+    }
+
+    #[test]
+    fn prompt_colors_follow_window_appearance() {
+        let (light, light_btn, _) = prompt_colors(WindowAppearance::Light);
+        let (dark, dark_btn, _) = prompt_colors(WindowAppearance::Dark);
+        assert_ne!(light.bg, dark.bg);
+        assert_ne!(light_btn, dark_btn);
+        assert_eq!(prompt_colors(WindowAppearance::VibrantLight).0.bg, light.bg);
+        assert_eq!(prompt_colors(WindowAppearance::VibrantDark).0.bg, dark.bg);
     }
 }

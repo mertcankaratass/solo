@@ -517,6 +517,181 @@ describe("tasks app automation", () => {
     }
   }, 30_000)
 
+  it.skipIf(process.platform === "darwin")(
+    "shows an in-window alert, rejects a concurrent alert, and answers via Escape and Enter",
+    async () => {
+      const app = await launchTasksApp()
+      try {
+        const alertBtn = app.getByTestId("show-alert-btn")
+        const status = app.getByTestId("alert-status")
+        await alertBtn.waitFor({ timeoutMs: 15_000 })
+        expect(await status.textContent()).toBe("idle")
+
+        const waitForAlertStatus = async (expected: string) => {
+          const deadline = Date.now() + 10_000
+          let current = await status.textContent()
+          while (Date.now() < deadline && current !== expected) {
+            await new Promise((r) => setTimeout(r, 50))
+            current = await status.textContent()
+          }
+          expect(current).toBe(expected)
+        }
+
+        const waitForPaintedAlert = async () => {
+          const deadline = Date.now() + 10_000
+          let painted: string[] = []
+          while (Date.now() < deadline) {
+            painted = (await app.call("getPaintedText", {})).text
+            if (painted.includes("Delete 3 files?")) return painted
+            await new Promise((r) => setTimeout(r, 50))
+          }
+          return painted
+        }
+
+        // 1. Open alert, verify painted text & concurrent rejection, answer Cancel via Escape.
+        await alertBtn.click()
+        const painted = await waitForPaintedAlert()
+        expect(painted).toContain("Delete 3 files?")
+        expect(painted).toContain("They move to the Trash.")
+        expect(painted).toContain("Delete")
+        expect(painted).toContain("Keep")
+        expect(painted).toContain("Cancel")
+
+        await app.call("keystrokes", { keys: "escape" })
+        await waitForAlertStatus("answer:2;concurrent:rejected")
+
+        // 2. Re-open alert and answer default button (index 0) via Enter.
+        await alertBtn.click()
+        await waitForPaintedAlert()
+        await app.call("keystrokes", { keys: "enter" })
+        await waitForAlertStatus("answer:0;concurrent:rejected")
+      } finally {
+        await app.close()
+      }
+    },
+    30_000,
+  )
+
+  it.runIf(process.platform === "win32")(
+    "opens and cancels native Windows file open, directory, multiple, and save dialogs",
+    () => {
+      const nativeIndex = fileURLToPath(new URL("../../packages/native/index.js", import.meta.url))
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-dialogs-"))
+      const probePath = join(workDir, "probe.ts")
+      writeFileSync(
+        probePath,
+        `
+import { dlopen, FFIType, ptr } from "bun:ffi"
+import { tmpdir } from "node:os"
+import { SoloRenderer } from ${JSON.stringify(nativeIndex)}
+
+const user32 = dlopen("user32.dll", {
+  FindWindowExW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  GetWindowThreadProcessId: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u32 },
+  IsWindowVisible: { args: [FFIType.ptr], returns: FFIType.i32 },
+  PostMessageW: { args: [FFIType.ptr, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
+})
+const wide = (s: string) => Buffer.from(s + "\\0", "utf16le")
+const WM_CLOSE = 0x0010
+
+function findDialog(): number {
+  const cls = wide("#32770")
+  const pidBuf = new Uint32Array(1)
+  let hwnd = 0
+  while (true) {
+    hwnd = Number(user32.symbols.FindWindowExW(0, hwnd, cls, 0))
+    if (!hwnd) return 0
+    user32.symbols.GetWindowThreadProcessId(hwnd, ptr(pidBuf))
+    if (pidBuf[0] === process.pid && user32.symbols.IsWindowVisible(hwnd) !== 0) {
+      return hwnd
+    }
+  }
+}
+
+async function waitForDialog(timeoutMs = 10_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const hwnd = findDialog()
+    if (hwnd) return hwnd
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  throw new Error("Timed out waiting for native #32770 dialog")
+}
+
+const renderer = new SoloRenderer()
+renderer.init({ title: \`SoloWinDialogs_\${process.pid}\`, width: 360, height: 260 })
+
+try {
+  const pOpen = renderer.selectFiles(JSON.stringify({}))
+  const dlgOpen = await waitForDialog()
+  let concurrentRejected = false
+  try {
+    await renderer.selectFiles(JSON.stringify({}))
+  } catch (err) {
+    concurrentRejected = String(err).includes("already open")
+  }
+  user32.symbols.PostMessageW(dlgOpen, WM_CLOSE, 0, 0)
+  const openResult = await pOpen
+
+  const pDir = renderer.selectFiles(JSON.stringify({ directories: true }))
+  const dlgDir = await waitForDialog()
+  user32.symbols.PostMessageW(dlgDir, WM_CLOSE, 0, 0)
+  const dirResult = await pDir
+
+  const pMulti = renderer.selectFiles(JSON.stringify({ multiple: true, prompt: "Import" }))
+  const dlgMulti = await waitForDialog()
+  user32.symbols.PostMessageW(dlgMulti, WM_CLOSE, 0, 0)
+  const multiResult = await pMulti
+
+  const pSave = renderer.selectSavePath(JSON.stringify({
+    suggestedName: "Notes 世界.md",
+    initialDirectory: tmpdir(),
+  }))
+  const dlgSave = await waitForDialog()
+  user32.symbols.PostMessageW(dlgSave, WM_CLOSE, 0, 0)
+  const saveResult = await pSave
+
+  console.log(JSON.stringify({
+    openShown: dlgOpen !== 0,
+    concurrentRejected,
+    openResult,
+    dirShown: dlgDir !== 0,
+    dirResult,
+    multiShown: dlgMulti !== 0,
+    multiResult,
+    saveShown: dlgSave !== 0,
+    saveResult,
+  }))
+} finally {
+  renderer.quitApplication()
+  process.exit(0)
+}
+`,
+      )
+      try {
+        const res = spawnSync("bun", [probePath], { encoding: "utf8", timeout: 25_000 })
+        if (res.status !== 0) {
+          throw new Error(`Windows file dialog probe failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        expect(JSON.parse(line)).toEqual({
+          openShown: true,
+          concurrentRejected: true,
+          openResult: null,
+          dirShown: true,
+          dirResult: null,
+          multiShown: true,
+          multiResult: null,
+          saveShown: true,
+          saveResult: null,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   it("dispatches application command shortcuts across focus, enabled state, and disposal", async () => {
     const app = await launchTasksApp()
     const shortcut = process.platform === "darwin" ? "cmd-r" : "ctrl-r"
