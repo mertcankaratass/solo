@@ -634,6 +634,8 @@ struct UiApplication {
     tree: Arc<Mutex<RetainedTree>>,
     callback: Option<EventCallback>,
     selection: SharedSelection,
+    appearance_token: Option<String>,
+    last_appearance: String,
 }
 
 #[cfg(ui_thread)]
@@ -2046,6 +2048,8 @@ fn reopen_main_window(
             tree: state.tree.clone(),
             callback: state.callback.clone(),
             selection: state.selection.clone(),
+            appearance_token: state.appearance_token.clone(),
+            last_appearance: state.last_appearance.clone(),
         })
     });
     let config = config.ok_or_else(|| Error::from_reason("GPUI application is not initialized"))?;
@@ -2067,6 +2071,18 @@ fn reopen_main_window(
     let window = match opened {
         OpenedUiWindow::New(window) | OpenedUiWindow::Tab(window) => window,
     };
+    if let Some(token) = config.appearance_token {
+        let appearance = window
+            .update(cx, move |view, window, cx| {
+                view.set_system_appearance_subscription(Some(token), window, cx)
+            })
+            .map_err(|error| Error::from_reason(error.to_string()))??;
+        UI_APPLICATION.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.last_appearance = appearance;
+            }
+        });
+    }
     activate_ui_window(window, cx, done)?;
     cx.activate(true);
     Ok(())
@@ -2225,6 +2241,12 @@ pub(super) fn close_tab_on_ui(
 /// drop order to dodge and no `libc` crate, so it exits normally.
 #[cfg(ui_thread)]
 fn exit_after_quit() -> ! {
+    // Drop the status item on this UI thread before ending the process: neither
+    // JS's `process.exit` nor Rust's `_exit` / `std::process::exit` runs
+    // `solo-ui` thread-local destructors, which on Windows leaves a ghost
+    // notification-area icon behind until hovered.
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    MENU_BAR.with(|slot| *slot.borrow_mut() = None);
     crate::context_menu_gpui::cancel_all();
     crate::native_view::with_registry(|registry| registry.destroy_all());
     let callback = UI_EVENT_CALLBACK.lock().unwrap().clone();
@@ -2697,6 +2719,8 @@ impl SoloRenderer {
             tree: tree.clone(),
             callback: callback.clone(),
             selection: selection.clone(),
+            appearance_token: None,
+            last_appearance: "light".to_string(),
         };
         let (command_sender, command_receiver) = mpsc::unbounded();
         install_ui_commands(command_sender.clone());
@@ -2748,6 +2772,19 @@ impl SoloRenderer {
                                 return;
                             }
                         };
+                        let initial_window = match opened {
+                            OpenedUiWindow::New(window) | OpenedUiWindow::Tab(window) => window,
+                        };
+                        if let Ok(appearance) = initial_window.update(cx, |_view, window, _cx| {
+                            crate::system_appearance::normalized_appearance(window.appearance())
+                                .to_string()
+                        }) {
+                            UI_APPLICATION.with(|state| {
+                                if let Some(state) = state.borrow_mut().as_mut() {
+                                    state.last_appearance = appearance;
+                                }
+                            });
+                        }
                         // A `menuBar` app outlives its windows, so it quits
                         // only when asked, and `showWindow` (or the status
                         // item's Open) brings the window back.
@@ -3910,8 +3947,39 @@ impl SoloRenderer {
         }
         #[cfg(ui_thread)]
         {
-            self.query_window(WindowTarget::Main, Some("system appearance"), {
-                move |view, window, cx| view.set_system_appearance_subscription(token, window, cx)
+            if token.as_deref().is_some_and(str::is_empty) {
+                return Err(Error::from_reason(
+                    "System appearance subscription token must not be empty",
+                ));
+            }
+            self.query_app("system appearance", move |cx| -> Result<String> {
+                UI_APPLICATION.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        state.appearance_token = token.clone();
+                    }
+                });
+                let main = UI_WINDOWS.with(|windows| windows.borrow().main);
+                let Some(window) = main else {
+                    return UI_APPLICATION
+                        .with(|state| {
+                            state
+                                .borrow()
+                                .as_ref()
+                                .map(|state| state.last_appearance.clone())
+                        })
+                        .ok_or_else(|| Error::from_reason("GPUI application is not initialized"));
+                };
+                let appearance = window
+                    .update(cx, move |view, window, cx| {
+                        view.set_system_appearance_subscription(token, window, cx)
+                    })
+                    .map_err(|error| Error::from_reason(error.to_string()))??;
+                UI_APPLICATION.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        state.last_appearance = appearance.clone();
+                    }
+                });
+                Ok(appearance)
             })?
         }
         #[cfg(not(any(target_os = "macos", ui_thread)))]

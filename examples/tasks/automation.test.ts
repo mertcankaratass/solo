@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { inflateSync } from "node:zlib"
+import { deflateSync, inflateSync } from "node:zlib"
 import { describe, expect, it } from "vitest"
 import { launch } from "@solo/solid/automation"
 import type { App } from "@solo/solid/automation"
@@ -1293,6 +1293,350 @@ try {
       }
     },
     30_000,
+  )
+
+  it.runIf(process.platform === "win32")(
+    "verifies background menuBar window lifecycle, tray Open/Quit, and explicit quit on Windows",
+    () => {
+      const nativeIndex = fileURLToPath(new URL("../../packages/native/index.js", import.meta.url))
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-202-"))
+      const iconPath = join(workDir, "tray.png")
+      const probePath = join(workDir, "probe.ts")
+
+      // Minimal valid 1x1 RGBA PNG for the Windows notification-area icon.
+      const crcTable = (buf: Buffer): number => {
+        let c = 0xffffffff
+        for (let i = 0; i < buf.length; i++) {
+          c ^= buf[i]
+          for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1))
+        }
+        return (c ^ 0xffffffff) >>> 0
+      }
+      const pngChunk = (type: string, data: Buffer): Buffer => {
+        const len = Buffer.alloc(4)
+        len.writeUInt32BE(data.length, 0)
+        const tag = Buffer.from(type, "ascii")
+        const crc = Buffer.alloc(4)
+        crc.writeUInt32BE(crcTable(Buffer.concat([tag, data])), 0)
+        return Buffer.concat([len, tag, data, crc])
+      }
+      const ihdr = Buffer.alloc(13)
+      ihdr.writeUInt32BE(1, 0)
+      ihdr.writeUInt32BE(1, 4)
+      ihdr[8] = 8
+      ihdr[9] = 6
+      writeFileSync(
+        iconPath,
+        Buffer.concat([
+          Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+          pngChunk("IHDR", ihdr),
+          pngChunk("IDAT", deflateSync(Buffer.from([0, 64, 160, 255, 255]))),
+          pngChunk("IEND", Buffer.alloc(0)),
+        ]),
+      )
+
+      writeFileSync(
+        probePath,
+        `
+import { dlopen, FFIType, ptr } from "bun:ffi"
+import { SoloRenderer } from ${JSON.stringify(nativeIndex)}
+
+const user32 = dlopen("user32.dll", {
+  FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  IsWindowVisible: { args: [FFIType.ptr], returns: FFIType.i32 },
+  IsWindow: { args: [FFIType.ptr], returns: FFIType.i32 },
+  PostMessageW: { args: [FFIType.ptr, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
+  SendMessageW: { args: [FFIType.ptr, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i64 },
+  GetMenuItemCount: { args: [FFIType.ptr], returns: FFIType.i32 },
+  GetMenuStringW: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.i32, FFIType.u32], returns: FFIType.i32 },
+})
+const wide = (text: string) => Buffer.from(text + "\\0", "utf16le")
+const findMain = (title: string) => Number(user32.symbols.FindWindowW(wide("Zed::Window"), wide(title)))
+const findPopupMenu = () => Number(user32.symbols.FindWindowW(wide("#32768"), null))
+const findTray = (pid: number) => {
+  for (let i = 0; i < 4; i++) {
+    const cls = \`SoloMenuBarMessageWindow_\${pid}_\${i}\`
+    const h = Number(user32.symbols.FindWindowW(wide(cls), wide(cls)))
+    if (h !== 0) return h
+  }
+  return 0
+}
+const isVisible = (hwnd: number) => user32.symbols.IsWindowVisible(hwnd) !== 0
+const isWindow = (hwnd: number) => user32.symbols.IsWindow(hwnd) !== 0
+
+const WM_CLOSE = 0x0010
+const WM_KEYDOWN = 0x0100
+const VK_DOWN = 0x28
+const VK_RETURN = 0x0d
+const WM_TRAY_CALLBACK = 0x8000 + 1
+const WM_LBUTTONUP = 0x0202
+const WM_RBUTTONUP = 0x0205
+const MN_GETHMENU = 0x01e1
+const MF_BYPOSITION = 0x0400
+
+async function waitUntil(check: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (check()) return true
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return check()
+}
+
+function readMenuLabels(menuHwnd: number): string[] {
+  const hmenu = Number(user32.symbols.SendMessageW(menuHwnd, MN_GETHMENU, 0, 0))
+  if (!hmenu) return []
+  const count = user32.symbols.GetMenuItemCount(hmenu)
+  const labels: string[] = []
+  for (let i = 0; i < count; i++) {
+    const buf = Buffer.alloc(256)
+    const len = user32.symbols.GetMenuStringW(hmenu, i, ptr(buf), 128, MF_BYPOSITION)
+    labels.push(buf.subarray(0, len * 2).toString("utf16le"))
+  }
+  return labels
+}
+
+async function selectTrayMenu(trayHwnd: number, downPresses: number, expectedTitle: string): Promise<string[]> {
+  user32.symbols.PostMessageW(trayHwnd, WM_TRAY_CALLBACK, 0, WM_RBUTTONUP)
+  let menuHwnd = 0
+  let labels: string[] = []
+  const opened = await waitUntil(() => {
+    const h = findPopupMenu()
+    if (h === 0 || !isVisible(h)) return false
+    const current = readMenuLabels(h)
+    if (!current.includes(\`Open \${expectedTitle}\`)) return false
+    menuHwnd = h
+    labels = current
+    return true
+  })
+  if (!opened) throw new Error("Tray popup menu did not open")
+  for (let i = 0; i < downPresses; i++) {
+    user32.symbols.PostMessageW(menuHwnd, WM_KEYDOWN, VK_DOWN, 0)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  user32.symbols.PostMessageW(menuHwnd, WM_KEYDOWN, VK_RETURN, 0)
+  await waitUntil(() => !isVisible(menuHwnd))
+  return labels
+}
+
+const scenario = process.argv[2]
+const iconPath = process.argv[3]
+const title = \`SoloWin202_\${scenario}_\${process.pid}\`
+const events: Array<{ elementId: number; eventType: string; value?: string }> = []
+let trayHwnd = 0
+let summary: Record<string, unknown> = {}
+
+const renderer = new SoloRenderer((err, event) => {
+  if (err || !event) return
+  events.push({ elementId: event.elementId, eventType: event.eventType, value: event.value })
+  if (event.elementId === 0 && event.eventType === "applicationQuitRequested") {
+    summary.trayDestroyedBeforeQuit = trayHwnd === 0 || !isWindow(trayHwnd)
+    summary.exitedViaQuitEvent = true
+    console.log(JSON.stringify(summary))
+    process.exit(0)
+  }
+})
+
+if (scenario === "ordinary-last-window-closes") {
+  renderer.init({ title, width: 320, height: 240 })
+  renderer.closeWindow()
+  await new Promise((r) => setTimeout(r, 4_000))
+  console.error("Ordinary app did not quit after closing its last window")
+  process.exit(1)
+}
+
+if (scenario === "menubar-explicit-quit") {
+  renderer.init({ title, width: 360, height: 260, menuBar: { iconPath, tooltip: "Solo 202" } })
+  const hwnd = findMain(title)
+  trayHwnd = findTray(process.pid)
+  renderer.closeWindow()
+  const closed = await waitUntil(() => !isWindow(hwnd))
+  await new Promise((r) => setTimeout(r, 250))
+  summary = {
+    closed,
+    trayAliveWhileClosed: trayHwnd !== 0 && isWindow(trayHwnd),
+  }
+  renderer.quitApplication()
+  await new Promise((r) => setTimeout(r, 4_000))
+  console.error("menuBar app did not quit after explicit quitApplication()")
+  process.exit(1)
+}
+
+if (scenario === "menubar-lifecycle-and-tray") {
+  renderer.init({ title, width: 380, height: 260, menuBar: { iconPath, tooltip: "Solo 202" } })
+  renderer.applyBatch(JSON.stringify([
+    ["createElement", 1, "div"],
+    ["createElement", 2, "text"],
+    ["setText", 2, "Initial State"],
+    ["appendChild", 1, 2],
+  ]))
+  renderer.setRoot(1)
+
+  const appearanceInitial = renderer.setSystemAppearanceSubscription("sub-1")
+  let paintedInitial: string[] = []
+  await waitUntil(() => {
+    renderer.flush()
+    paintedInitial = renderer.getPaintedText()
+    return paintedInitial.includes("Initial State")
+  })
+
+  const hwnd1 = findMain(title)
+  trayHwnd = findTray(process.pid)
+
+  // 1. Close main window via native WM_CLOSE: process & tray must stay alive.
+  user32.symbols.PostMessageW(hwnd1, WM_CLOSE, 0, 0)
+  const closedByWmClose = await waitUntil(() => !isWindow(hwnd1))
+  await new Promise((r) => setTimeout(r, 250))
+  const trayAliveAfterClose = trayHwnd !== 0 && isWindow(trayHwnd)
+
+  // 2. While closed: mutate retained tree, update appearance subscription, update tray menu,
+  //    click tray icon (applicationReopen), and invoke a custom tray menu item.
+  renderer.applyBatch(JSON.stringify([["setText", 2, "Updated While Closed"]]))
+  const appearanceWhileClosed = renderer.setSystemAppearanceSubscription("sub-2")
+  renderer.setMenuBar(JSON.stringify({
+    tooltip: "Updated 202",
+    items: [
+      { type: "action", token: "ping", label: "Ping Now", enabled: true, checked: true },
+      { type: "status", label: "Background" },
+    ],
+  }))
+
+  user32.symbols.PostMessageW(trayHwnd, WM_TRAY_CALLBACK, 0, WM_LBUTTONUP)
+  const gotReopenEvent = await waitUntil(() =>
+    events.some((e) => e.elementId === 0 && e.eventType === "applicationReopen"),
+  )
+
+  const menuLabels = await selectTrayMenu(trayHwnd, 1, title)
+  const gotCustomAction = await waitUntil(() =>
+    events.some((e) => e.elementId === 0 && e.eventType === "menuBarAction" && e.value === "ping"),
+  )
+
+  // 3. Reopen via tray's built-in "Open <title>" item (3 VK_DOWN: Ping Now -> Background -> Open).
+  await selectTrayMenu(trayHwnd, 3, title)
+  const reopenedViaTray = await waitUntil(() => {
+    const h = findMain(title)
+    return h !== 0 && isVisible(h)
+  })
+  const hwnd2 = findMain(title)
+  let paintedAfterTrayReopen: string[] = []
+  await waitUntil(() => {
+    renderer.flush()
+    paintedAfterTrayReopen = renderer.getPaintedText()
+    return paintedAfterTrayReopen.includes("Updated While Closed")
+  })
+
+  // 4. Close via closeWindow(), mutate again, reopen via showWindow(), and verify
+  //    showWindow() while already open keeps the same window instead of creating another.
+  renderer.closeWindow()
+  const closedSecondTime = await waitUntil(() => !isWindow(hwnd2))
+  renderer.applyBatch(JSON.stringify([["setText", 2, "Reopened Via showWindow"]]))
+  renderer.showWindow()
+  const reopenedViaShowWindow = await waitUntil(() => {
+    const h = findMain(title)
+    return h !== 0 && isVisible(h)
+  })
+  const hwnd3 = findMain(title)
+  renderer.showWindow()
+  const sameHwndWhenAlreadyOpen = findMain(title) === hwnd3
+  let paintedAfterShowWindow: string[] = []
+  await waitUntil(() => {
+    renderer.flush()
+    paintedAfterShowWindow = renderer.getPaintedText()
+    return paintedAfterShowWindow.includes("Reopened Via showWindow")
+  })
+
+  // 5. Close again, guard quit, click tray Quit -> emits quitRequested and stays alive.
+  renderer.closeWindow()
+  await waitUntil(() => !isWindow(hwnd3))
+  renderer.setQuitGuard(true)
+  await selectTrayMenu(trayHwnd, 4, title)
+  const gotQuitRequest = await waitUntil(() =>
+    events.some((e) => e.elementId === 0 && e.eventType === "quitRequested"),
+  )
+  await new Promise((r) => setTimeout(r, 250))
+  const stayedAliveWhenGuarded = isWindow(trayHwnd)
+
+  summary = {
+    paintedInitial: paintedInitial.includes("Initial State"),
+    closedByWmClose,
+    trayAliveAfterClose,
+    appearanceMatchedWhileClosed: appearanceWhileClosed === appearanceInitial,
+    gotReopenEvent,
+    menuHasCustomAndBuiltins:
+      menuLabels.includes("Ping Now") &&
+      menuLabels.includes("Background") &&
+      menuLabels.includes(\`Open \${title}\`) &&
+      menuLabels.includes(\`Quit \${title}\`),
+    gotCustomAction,
+    reopenedViaTray,
+    reopenedNewHwnd: hwnd2 !== 0 && hwnd2 !== hwnd1,
+    paintedAfterTrayReopen: paintedAfterTrayReopen.includes("Updated While Closed"),
+    closedSecondTime,
+    reopenedViaShowWindow,
+    sameHwndWhenAlreadyOpen,
+    paintedAfterShowWindow: paintedAfterShowWindow.includes("Reopened Via showWindow"),
+    gotQuitRequest,
+    stayedAliveWhenGuarded,
+  }
+
+  // 6. Unguard quit and click tray Quit -> exits cleanly via applicationQuitRequested.
+  renderer.setQuitGuard(false)
+  await selectTrayMenu(trayHwnd, 4, title)
+  await new Promise((r) => setTimeout(r, 4_000))
+  console.error("Tray Quit did not terminate the menuBar app")
+  process.exit(1)
+}
+`,
+      )
+
+      const runScenario = (scenario: string): Record<string, unknown> => {
+        const res = spawnSync("bun", [probePath, scenario, iconPath], {
+          encoding: "utf8",
+          timeout: 25_000,
+        })
+        if (res.status !== 0) {
+          throw new Error(`Scenario ${scenario} failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        return JSON.parse(line)
+      }
+
+      try {
+        expect(runScenario("ordinary-last-window-closes")).toEqual({
+          trayDestroyedBeforeQuit: true,
+          exitedViaQuitEvent: true,
+        })
+        expect(runScenario("menubar-explicit-quit")).toEqual({
+          closed: true,
+          trayAliveWhileClosed: true,
+          trayDestroyedBeforeQuit: true,
+          exitedViaQuitEvent: true,
+        })
+        expect(runScenario("menubar-lifecycle-and-tray")).toEqual({
+          paintedInitial: true,
+          closedByWmClose: true,
+          trayAliveAfterClose: true,
+          appearanceMatchedWhileClosed: true,
+          gotReopenEvent: true,
+          menuHasCustomAndBuiltins: true,
+          gotCustomAction: true,
+          reopenedViaTray: true,
+          reopenedNewHwnd: true,
+          paintedAfterTrayReopen: true,
+          closedSecondTime: true,
+          reopenedViaShowWindow: true,
+          sameHwndWhenAlreadyOpen: true,
+          paintedAfterShowWindow: true,
+          gotQuitRequest: true,
+          stayedAliveWhenGuarded: true,
+          trayDestroyedBeforeQuit: true,
+          exitedViaQuitEvent: true,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    45_000,
   )
 
   /** Poll `getAllText` until some entry contains `needle`. */
