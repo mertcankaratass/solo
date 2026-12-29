@@ -624,9 +624,10 @@ other Windows features above are not covered by a test.
   throw, and `onApplicationReopen` runs on a status-item click instead.
 - Linux platform limits: live automation screenshots need X11;
   `createThermalState` throws (GPUI has no Linux thermal feed).
-- Windows has no `addRecentDocument`, thermal state, hide/show applications
-  or GPU test renderer. Those APIs throw or reject. `configureDockMenu`
-  populates the taskbar Jump List.
+- Windows has no `addRecentDocument`, thermal state, `hideOtherApplications`/
+  `showAllApplications`, or GPU test renderer. Those APIs throw or reject.
+  `hideApplication` hides the app's own windows until shown again, and
+  `configureDockMenu` populates the taskbar Jump List.
 - `<webview>` is WKWebView on macOS, a WebKitGTK child window on Linux/X11
   and WebView2 on Windows. Embedding another toolkit's surface is impossible
   on Wayland, so Linux on Wayland shows a clear error instead. Windows

@@ -2,9 +2,10 @@
 //! the scroll-bar preference, restarting and the alert sound.
 //!
 //! Linux reports the keyboard layout and the scroll-bar preference, and can
-//! restart a compiled app. Hiding the app and other apps, and thermal state,
-//! are macOS-only: GPUI only logs the hide calls on Linux, so Solo throws
-//! instead of reporting success for a no-op.
+//! restart a compiled app. Windows can hide the app's own windows and play the
+//! alert sound. Hiding other apps, showing all apps, and thermal state are
+//! macOS-only: GPUI either logs them as no-ops (Linux) or panics with
+//! `unimplemented!()` (Windows), so Solo throws a clear error instead.
 //!
 //! Thermal-state and keyboard-layout changes reach JS as element-0
 //! `thermalStateChange` and `keyboardLayoutChange` events. Their observers are
@@ -118,20 +119,26 @@ fn with_app<R>(action: &str, _f: impl FnOnce(&mut gpui::App) -> R) -> Result<R> 
 }
 
 // GPUI's Linux backend only logs `hide`, `hide_other_apps` and
-// `unhide_other_apps`, so calling them would report success while doing
-// nothing. Throw instead, as `getThermalState` does.
+// `unhide_other_apps`, and its Windows backend panics with `unimplemented!()`
+// on `hide_other_apps` and `unhide_other_apps`. Throw instead of reporting
+// success for a no-op or panicking.
 fn unsupported_on_this_os(action: &str) -> Error {
     Error::from_reason(format!("{action} is supported only on macOS"))
 }
 
-/// Hide the application, as its Hide menu command does (macOS).
+/// Hide the application: `NSApplication.hide` on macOS, or hiding every open
+/// Solo window (`SW_HIDE`) on Windows (restored when the app is shown again).
 #[napi]
 pub fn hide_application() -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         with_app("hideApplication", |cx| cx.hide())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "windows", ui_thread))]
+    {
+        crate::renderer::hide_windows_on_ui()
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "windows", ui_thread))))]
     {
         Err(unsupported_on_this_os("hideApplication"))
     }
@@ -329,5 +336,22 @@ mod tests {
     #[test]
     fn windows_beep_works_without_a_window() {
         play_windows_beep();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_hide_application_uses_ui_thread_while_other_app_calls_error() {
+        let hide_err = hide_application().unwrap_err();
+        assert!(
+            !hide_err.reason.contains("only on macOS"),
+            "hideApplication should be implemented on Windows, got: {}",
+            hide_err.reason
+        );
+
+        let others_err = hide_other_applications().unwrap_err();
+        assert!(others_err.reason.contains("only on macOS"), "{}", others_err.reason);
+
+        let show_all_err = show_all_applications().unwrap_err();
+        assert!(show_all_err.reason.contains("only on macOS"), "{}", show_all_err.reason);
     }
 }

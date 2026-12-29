@@ -26,7 +26,7 @@ function Status() {
 
 | function | behavior | platforms |
 |---|---|---|
-| `hideApplication()` | hides the app, as its Hide menu command (Cmd+H) does | macOS |
+| `hideApplication()` | hides the app (Cmd+H on macOS; hides all open Solo windows on Windows until shown again) | macOS, Windows |
 | `hideOtherApplications()` | hides every other app, as Hide Others does | macOS |
 | `showAllApplications()` | shows the apps that Hide Others hid, as Show All does | macOS |
 | `createThermalState()` | accessor for `"nominal"`, `"fair"`, `"serious"` or `"critical"` | macOS |
@@ -87,9 +87,18 @@ macOS has a native feed for every control above. On Linux:
   throw: GPUI only logs them on Linux, and silently doing nothing is worse
   than a clear error.
 
-On Windows, `beep()` plays the default system sound via `MessageBeep(MB_OK)`
-with or without an open window. The other Windows application controls above
-are untested or unsupported.
+On Windows:
+
+- `hideApplication()` hides every open Solo window (`ShowWindow(SW_HIDE)`),
+  removing them from the screen and taskbar while keeping the process and Solid
+  state alive. Calling `showWindow()` restores the target window and any other
+  windows hidden by `hideApplication()`.
+- `hideOtherApplications()` and `showAllApplications()` throw: Windows has no
+  system-wide "hide other applications" mechanism, and GPUI's Windows backend
+  leaves them unimplemented.
+- `beep()` plays the default system sound via `MessageBeep(MB_OK)` with or
+  without an open window.
+- The other Windows application controls above are untested or unsupported.
 ## Limits
 
 - Changing the keyboard layout or thermal state is up to the user and the

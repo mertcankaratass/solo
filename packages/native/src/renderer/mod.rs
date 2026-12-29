@@ -353,6 +353,64 @@ mod application_lifecycle_tests {
             assert!(!ensure_win32_hwnd_visible(hwnd, true));
         }
     }
+
+    #[cfg(all(target_os = "windows", ui_thread))]
+    #[test]
+    fn hide_win32_hwnd_hides_visible_windows_and_ignores_hidden_or_invalid_ones() {
+        use windows::core::w;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+
+        assert!(!hide_win32_hwnd(HWND(std::ptr::null_mut())));
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("SoloHideUnitTest"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                160,
+                120,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("CreateWindowExW should create a hidden test window")
+        };
+
+        unsafe {
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(!hide_win32_hwnd(hwnd));
+
+            assert!(ensure_win32_hwnd_visible(hwnd, false));
+            assert!(IsWindowVisible(hwnd).as_bool());
+
+            assert!(hide_win32_hwnd(hwnd));
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(!hide_win32_hwnd(hwnd));
+
+            // Restoring a maximized peer window without activation (`SW_SHOWNA`)
+            // must preserve its maximized state instead of un-maximizing it.
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::SW_MAXIMIZE,
+            );
+            assert!(windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool());
+            assert!(hide_win32_hwnd(hwnd));
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            assert!(ensure_win32_hwnd_visible(hwnd, false));
+            assert!(IsWindowVisible(hwnd).as_bool());
+            assert!(windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool());
+
+            let _ = DestroyWindow(hwnd);
+            assert!(!hide_win32_hwnd(hwnd));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1851,8 +1909,9 @@ fn win32_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND>
 /// Windows honors that startup flag by overriding the process's first
 /// `SetWindowPlacement` / `ShowWindow(..., SW_SHOWNORMAL)` call with `SW_HIDE`,
 /// leaving the window positioned but hidden (`WS_VISIBLE` unset). `SW_SHOW` and
-/// `SW_SHOWNOACTIVATE` display the window in its current placement without
-/// un-maximizing it or inheriting `SW_HIDE`.
+/// `SW_SHOWNA` display the window in its current placement and maximized/
+/// minimized state without inheriting `SW_HIDE` (unlike `SW_SHOWNOACTIVATE`,
+/// which restores maximized or minimized windows to their normal size).
 ///
 /// Must run on the UI thread outside any GPUI `App` or `Window` borrow:
 /// `ShowWindow` synchronously dispatches `WM_SHOWWINDOW`, which triggers
@@ -1860,7 +1919,7 @@ fn win32_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND>
 #[cfg(all(target_os = "windows", ui_thread))]
 fn ensure_win32_hwnd_visible(hwnd: windows::Win32::Foundation::HWND, focus: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindow, IsWindowVisible, ShowWindow, SW_SHOW, SW_SHOWNOACTIVATE,
+        IsWindow, IsWindowVisible, ShowWindow, SW_SHOW, SW_SHOWNA,
     };
     // SAFETY: `hwnd` is checked with `IsWindow` on its owning UI thread before
     // calling `ShowWindow`.
@@ -1868,13 +1927,111 @@ fn ensure_win32_hwnd_visible(hwnd: windows::Win32::Foundation::HWND, focus: bool
         if !IsWindow(Some(hwnd)).as_bool() || IsWindowVisible(hwnd).as_bool() {
             return false;
         }
-        let cmd = if focus { SW_SHOW } else { SW_SHOWNOACTIVATE };
+        let cmd = if focus { SW_SHOW } else { SW_SHOWNA };
         let _ = ShowWindow(hwnd, cmd);
         if IsWindow(Some(hwnd)).as_bool() && !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, cmd);
         }
         true
     }
+}
+
+/// Hide `hwnd` if it is currently visible.
+///
+/// Must run on the UI thread outside any GPUI `App` or `Window` borrow, for the
+/// same `WM_SHOWWINDOW` re-entrancy reason as `ensure_win32_hwnd_visible`.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn hide_win32_hwnd(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible, ShowWindow, SW_HIDE};
+    // SAFETY: `hwnd` is checked with `IsWindow` on its owning UI thread before
+    // calling `ShowWindow`.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        true
+    }
+}
+
+#[cfg(all(target_os = "windows", ui_thread))]
+thread_local! {
+    /// Windows hidden by `hideApplication()` on the UI thread so reactivating
+    /// the app (`showWindow`) restores the whole set rather than one window.
+    static HIDDEN_BY_APP: RefCell<Vec<gpui::WindowId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Hide every visible Solo window on Windows (`hideApplication`).
+///
+/// GPUI's Windows `hide()` is a no-op; hiding our own HWNDs with `SW_HIDE`
+/// removes them from the screen and taskbar while keeping the process and
+/// Solid state alive, and `showWindow()` restores them.
+#[cfg(all(target_os = "windows", ui_thread))]
+pub(crate) fn hide_windows_on_ui() -> Result<()> {
+    let (response, receiver) = sync_channel(1);
+    post_ui_command(UiCommand::App(Box::new(move |cx| {
+        let windows: Vec<(gpui::WindowId, Option<windows::Win32::Foundation::HWND>)> =
+            UI_WINDOWS.with(|windows| windows.borrow().all())
+                .into_iter()
+                .map(|window| {
+                    let id = gpui::AnyWindowHandle::from(window).window_id();
+                    let hwnd = window
+                        .update(cx, |_view, window, _cx| win32_hwnd(window))
+                        .ok()
+                        .flatten();
+                    (id, hwnd)
+                })
+                .collect();
+        cx.spawn(async move |_cx| {
+            let mut hidden = Vec::new();
+            for (id, hwnd) in windows {
+                if let Some(hwnd) = hwnd {
+                    if hide_win32_hwnd(hwnd) {
+                        hidden.push(id);
+                    }
+                }
+            }
+            if !hidden.is_empty() {
+                HIDDEN_BY_APP.with(|tracked| {
+                    let mut tracked = tracked.borrow_mut();
+                    for id in hidden {
+                        if !tracked.contains(&id) {
+                            tracked.push(id);
+                        }
+                    }
+                });
+            }
+            response.send(()).ok();
+        })
+        .detach();
+    })))?;
+    wait_ui(receiver, Some("hiding the application"))
+}
+
+/// Collect HWNDs of any other still-open windows previously hidden by
+/// `hideApplication()`, clearing the tracked list so reactivation restores
+/// them alongside `target_id`.
+#[cfg(all(target_os = "windows", ui_thread))]
+fn take_hidden_peer_hwnds(
+    target_id: gpui::WindowId,
+    cx: &mut gpui::App,
+) -> Vec<windows::Win32::Foundation::HWND> {
+    let hidden_ids = HIDDEN_BY_APP.with(|tracked| std::mem::take(&mut *tracked.borrow_mut()));
+    if hidden_ids.is_empty() {
+        return Vec::new();
+    }
+    let open = UI_WINDOWS.with(|windows| windows.borrow().all());
+    let mut hwnds = Vec::new();
+    for window in open {
+        let id = gpui::AnyWindowHandle::from(window).window_id();
+        if id == target_id || !hidden_ids.contains(&id) {
+            continue;
+        }
+        if let Ok(Some(hwnd)) = window.update(cx, |_view, window, _cx| win32_hwnd(window)) {
+            hwnds.push(hwnd);
+        }
+    }
+    hwnds
 }
 
 /// Queue a foreground task on the `solo-ui` thread that unhides `window` if
@@ -1930,6 +2087,11 @@ fn activate_ui_window(
     done: Option<std::sync::mpsc::SyncSender<std::result::Result<(), String>>>,
 ) -> Result<()> {
     #[cfg(target_os = "windows")]
+    let target_id = gpui::AnyWindowHandle::from(window).window_id();
+    #[cfg(target_os = "windows")]
+    let peer_hwnds = take_hidden_peer_hwnds(target_id, cx);
+
+    #[cfg(target_os = "windows")]
     let hwnd = window
         .update(cx, |_view, window, _cx| {
             window.activate_window();
@@ -1943,7 +2105,17 @@ fn activate_ui_window(
         .map_err(|error| Error::from_reason(error.to_string()))?;
 
     #[cfg(target_os = "windows")]
-    ensure_win32_window_visible_on_ui(window, hwnd, true, false, done, cx);
+    {
+        if !peer_hwnds.is_empty() {
+            cx.spawn(async move |_cx| {
+                for peer in peer_hwnds {
+                    ensure_win32_hwnd_visible(peer, false);
+                }
+            })
+            .detach();
+        }
+        ensure_win32_window_visible_on_ui(window, hwnd, true, false, done, cx);
+    }
 
     #[cfg(not(target_os = "windows"))]
     if let Some(done) = done {
