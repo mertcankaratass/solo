@@ -38,7 +38,7 @@ export default defineConfig({
     // processes. Running those files concurrently starves GPUI's event pump
     // and makes otherwise unrelated hooks cross their timeout in CI.
     fileParallelism: process.platform !== "darwin",
-    // Linux and Windows screenshots go through wgpu (lavapipe / WARP in CI):
+    // Linux and Windows screenshots go through wgpu (lavapipe in CI):
     // the first capture compiles pipelines and takes several seconds, past
     // vitest's 5 s default.
     testTimeout: process.platform === "darwin" ? 5_000 : 60_000,

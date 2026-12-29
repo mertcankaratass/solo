@@ -1,11 +1,12 @@
 //! CSS generic font families as concrete family names.
 //!
-//! GPUI's Linux text system loads only faces whose family name equals the
-//! requested name, so `fontFamily: "monospace"` loads nothing and the text
-//! falls back to GPUI's own font stack. On Linux, Solo asks fontconfig,
-//! which is what the user's desktop configures, as `fc-match` does, and
-//! falls back to the theme's defaults. Other platforms get the name
-//! unchanged.
+//! GPUI's `CosmicTextSystem` (used on Linux and in the headless test renderer)
+//! loads only faces whose family name equals the requested name, so
+//! `fontFamily: "monospace"` loads nothing and the text falls back to GPUI's
+//! default font stack. On Linux, Solo asks fontconfig (as `fc-match` does) and
+//! falls back to the theme's defaults. On Windows, Solo maps CSS generic names
+//! onto standard Windows families (`Consolas`, `Segoe UI`, `Georgia`). macOS
+//! gets the name unchanged.
 
 use gpui::SharedString;
 

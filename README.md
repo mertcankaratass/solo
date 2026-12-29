@@ -11,7 +11,7 @@ DirectX.
 Solo's current release is
 [`0.7.0`](https://github.com/octacity-org/solo/releases/tag/v0.7.0). It
 publishes prebuilt native bindings for six targets, each with and without
-automation, test-renderer bindings for macOS and Linux, the macOS menu helpers, and `@solo/solid` and `@solo/native`
+automation, test-renderer bindings for all six targets, the macOS menu helpers, and `@solo/solid` and `@solo/native`
 package tarballs. There is no npm package, so you build Solo from source or
 [use a release](#using-a-release-instead-of-a-checkout). macOS is the
 primary platform; see [Platform status](#platform-status).
@@ -98,10 +98,11 @@ Then put your platform's binding from the same release beside the loader, as
 is the lean one for shipping, and `solo-native-automation.*.node` adds the
 automation server that `solidUniversal({ automation: true })` and
 `@solo/solid/automation` tests drive; rename it to `solo-native.*.node` when
-you copy it. From 0.7.0, macOS and Linux also have
-`solo-native-testing.*.node`, with the test renderer that
-`@solo/solid/testing` needs. Use it the same way, for tests only: it is larger
-and must not ship in an app. On macOS, an app with context menus also needs
+you copy it. Every target also has `solo-native-testing.*.node`, with the test
+renderer that `@solo/solid/testing` needs. Use it the same way, for tests only:
+it is larger and must not ship in an app. On Windows, the test renderer uses
+wgpu's Vulkan/OpenGL backends and requires a Vulkan or OpenGL driver (such as a
+GPU driver or Mesa lavapipe). On macOS, an app with context menus also needs
 `solo-context-menu.darwin-<arch>` from the release in the same directory.
 
 Tests of an installed Solo also need Vitest to process Solo and Solid itself.
@@ -591,10 +592,12 @@ cd packages/native && cargo test --features test-support --lib --test layout_pro
 
 - `MockNativeRenderer` records every mutation, so tests can assert protocol
   traffic on any platform.
-- On macOS and Linux, `createSolidNativeTestRoot()` from `@solo/solid/testing`
-  drives a GPU-backed test renderer (Metal on macOS, wgpu/Vulkan on Linux):
-  real frames, hit testing, selection and screenshots. A few native tests are
-  skipped on Linux where GPUI's test platform cannot drive the behavior yet;
+- On macOS, Linux and Windows, `createSolidNativeTestRoot()` from
+  `@solo/solid/testing` drives a GPU-backed test renderer (Metal on macOS,
+  wgpu Vulkan/OpenGL on Linux and Windows; Windows requires a Vulkan or OpenGL
+  driver, or Mesa lavapipe in headless CI): real frames, hit testing, selection
+  and screenshots. A few native tests are skipped on Linux and Windows where
+  GPUI's headless test platform cannot drive the behavior yet;
   each skip names the reason.
 - Tests that open real, on-screen context menus are skipped unless
   `SOLO_INTERACTIVE_MENUS=1` is set. Run them on an idle machine, since a

@@ -1,10 +1,10 @@
 /// TestSoloRenderer — GPU-backed GPUI test renderer exposed to Node.js via napi.
 ///
 /// Uses gpui::VisualTestAppContext on macOS (Metal) and
-/// gpui::HeadlessAppContext on Linux (wgpu/Vulkan) and Windows
-/// (wgpu/DX12/Vulkan/WARP), all with TestDispatcher for deterministic
-/// scheduling. Runs the SAME SoloView, build_element(), apply_styles(), and
-/// event handlers as production.
+/// gpui::HeadlessAppContext on Linux and Windows (wgpu Vulkan/OpenGL; Mesa
+/// lavapipe on CI), all with TestDispatcher for deterministic scheduling.
+/// Runs the SAME SoloView, build_element(), apply_styles(), and event
+/// handlers as production.
 ///
 /// macOS positions its windows offscreen at (-10000, -10000) — invisible but
 /// fully rendered. Linux and Windows windows are headless: GPUI's
@@ -163,9 +163,9 @@ fn new_test_context() -> TestCx {
 }
 
 /// The headless app context on Linux and Windows: real text shaping and wgpu
-/// rendering (Vulkan/lavapipe on Linux; DX12/Vulkan/WARP on Windows), with
-/// deterministic time. GPUI's `WgpuHeadlessRenderer` lets `capture_screenshot`
-/// read the same frame the app would paint, so the visual tests run here too.
+/// rendering (Vulkan/OpenGL; Mesa lavapipe on CI), with deterministic time.
+/// GPUI's `WgpuHeadlessRenderer` lets `capture_screenshot` read the same frame
+/// the app would paint, so the visual tests run here too.
 #[cfg(not(target_os = "macos"))]
 fn new_test_context() -> TestCx {
     let text_system: Arc<dyn gpui::PlatformTextSystem> =
