@@ -34,9 +34,9 @@ Arch package them). Without a host, `render()` throws, because a background
 app whose only entry point is a missing icon could not be reached again — Solo
 does not run hidden.
 
-On Windows, the icon is placed in the Taskbar Notification Area. Clicking or
-right-clicking displays the context menu, and clicking emits `applicationReopen`
-so applications can restore their window.
+On Windows, the icon is placed in the Taskbar Notification Area. Left-clicking
+emits `applicationReopen` so applications can restore their window, and
+right-clicking displays the context menu.
 
 An icon is required on every platform. macOS treats it as an AppKit template
 image, so a monochrome asset adapts to light and dark menu bars; on Linux and
