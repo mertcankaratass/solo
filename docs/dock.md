@@ -2,7 +2,9 @@
 
 Three macOS Dock behaviors: reopening the window when the Dock icon is
 clicked, app-defined items in the Dock icon's menu, and recent documents.
-Only the reopen event has a Linux counterpart (the status-item icon click).
+On Windows, `configureDockMenu` populates the taskbar Jump List and routes
+selections back to the running instance; on Linux, only the reopen event has a
+counterpart (the status-item icon click).
 
 ```tsx
 import {
@@ -38,18 +40,32 @@ let the user choose the item's Open entry.
 
 ## Dock menu
 
-`configureDockMenu(source)` sets the items above the ones macOS adds itself.
-Items have the same shape as `configureMenuBar` items:
+`configureDockMenu(source)` sets the items above the ones macOS adds itself,
+and on Windows populates the app's taskbar Jump List (right-click menu on the
+taskbar icon). Items have the same shape as `configureMenuBar` items:
 
-- `{ id, label, run, enabled?, checked? }` — an action. A disabled action is
-  greyed out and never runs.
-- `{ type: "separator" }`
-- `{ type: "status", label }` — a label nobody can choose.
+- `{ id, label, run, enabled?, checked? }` — an action. On macOS, a disabled
+  action is greyed out and never runs. On Windows, Jump List tasks have no
+  disabled or checked state: disabled actions are omitted and `checked` is
+  ignored.
+- `{ type: "separator" }` — shown on macOS, and between enabled actions on
+  Windows (leading, trailing and consecutive separators are collapsed).
+- `{ type: "status", label }` — a label nobody can choose on macOS; omitted on
+  Windows because Jump List entries must launch a command.
 
 `source` is reactive: the menu is rebuilt when a signal it reads changes.
 Call it inside a component or another Solid owner; disposing the owner
 removes the items. One Dock menu configuration can be active at a time. A
 `solo dev` reload also removes the previous build's items.
+
+On Windows, choosing a Jump List task relaunches the executable with
+`--solo-dock-action <token>`, which the single-instance named pipe forwards to
+the running app so the item's `run` callback executes there. The Jump List
+persists in Windows Shell after the app quits: choosing an item while the app
+is closed starts the app normally, and the item's `run` callback does not fire.
+Set a unique `appId` in `render()` options on Windows so your app has its own
+Jump List instead of sharing the default `dev.solo.app` identity with other
+Solo apps.
 
 ## Recent documents
 
@@ -72,4 +88,11 @@ runs on a click on the app's status-item icon instead ([menu-bar-apps.md](menu-b
 recent lists; it is not shown in a Solo-drawn menu. See
 [linux-packaging.md](linux-packaging.md).
 
-Windows: every one of these throws.
+On Windows:
+
+- `configureDockMenu(source)` populates the taskbar Jump List and delivers
+  selected tasks to the running instance over the single-instance named pipe
+  (see [Dock menu](#dock-menu) for unsupported item options).
+- `onApplicationReopen` runs when the user clicks the tray icon of a `menuBar`
+  app.
+- `addRecentDocument(path)` throws.

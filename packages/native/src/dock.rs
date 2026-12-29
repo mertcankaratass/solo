@@ -1,15 +1,18 @@
-//! macOS Dock integration: app-defined Dock menu items, the Dock-click
-//! reopen event, and recent documents.
+//! macOS Dock and Windows taskbar Jump List integration: app-defined Dock
+//! menu items, the Dock-click reopen event, and recent documents.
 //!
-//! Dock items dispatch one GPUI action type carrying the JS item token.
-//! Choosing one emits an element-0 `dockMenuAction` event on the current app
-//! renderer's callback, so a `solo dev` reload needs only `reset`.
+//! On macOS, Dock items dispatch one GPUI action type carrying the JS item
+//! token. On Windows, items are published as taskbar Jump List tasks that
+//! relaunch with `--solo-dock-action <token>` and forward over the
+//! single-instance named pipe in `open_urls.rs`. Either way, choosing an item
+//! emits an element-0 `dockMenuAction` event on the current app renderer's
+//! callback.
 
 use napi::{Error, Result};
 use napi_derive::napi;
 
 /// Element-0 event whose `value` is the chosen Dock item's token.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "windows", ui_thread)))]
 const DOCK_MENU_ACTION_EVENT: &str = "dockMenuAction";
 /// Element-0 event: the Dock icon was clicked while no window was visible.
 #[cfg(target_os = "macos")]
@@ -103,33 +106,294 @@ pub(crate) fn reopen(_cx: &mut gpui::App) {
     );
 }
 
-/// Replace the app-defined items of the Dock icon's menu (macOS). `items_json`
-/// is a JSON array of menu-bar items: `{type:"action",token,label,enabled,
-/// checked}`, `{type:"separator"}` or `{type:"status",label}`.
+#[cfg(any(target_os = "macos", all(target_os = "windows", ui_thread)))]
+fn parse_dock_items(items_json: &str) -> Result<Vec<crate::menu_bar::MenuBarItem>> {
+    let items: Vec<crate::menu_bar::MenuBarItem> = serde_json::from_str(items_json)
+        .map_err(|error| Error::from_reason(format!("Invalid Dock menu: {error}")))?;
+    if let Some(label) = items.iter().find_map(|item| match item {
+        crate::menu_bar::MenuBarItem::Action { label, .. }
+        | crate::menu_bar::MenuBarItem::Status { label } => {
+            label.trim().is_empty().then_some(label)
+        }
+        crate::menu_bar::MenuBarItem::Separator => None,
+    }) {
+        return Err(Error::from_reason(format!("Invalid Dock menu label {label:?}")));
+    }
+    Ok(items)
+}
+
+/// Windows taskbar Jump List backing for `configureDockMenu`.
+///
+/// Jump List tasks have no disabled, checked, or static-status states, so
+/// disabled actions and status labels are omitted and `checked` is ignored.
+/// Separators between tasks are preserved via
+/// `PKEY_AppUserModel_IsDestListSeparator`. Choosing a task relaunches the app
+/// with `--solo-dock-action <token>`, which `open_urls::claim_single_instance`
+/// forwards to the running instance over its named pipe.
+#[cfg(all(target_os = "windows", ui_thread))]
+pub(crate) mod windows_jump_list {
+    use super::*;
+    use crate::menu_bar::MenuBarItem;
+    use std::collections::HashSet;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum JumpListEntry {
+        Task { token: String, label: String },
+        Separator,
+    }
+
+    static ENABLED_TOKENS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    pub(crate) fn build_jump_list_entries(
+        items: Vec<MenuBarItem>,
+    ) -> (Vec<JumpListEntry>, HashSet<String>) {
+        let mut entries = Vec::new();
+        let mut enabled = HashSet::new();
+        let mut pending_separator = false;
+
+        for item in items {
+            match item {
+                MenuBarItem::Action {
+                    token,
+                    label,
+                    enabled: is_enabled,
+                    ..
+                } => {
+                    if !is_enabled {
+                        continue;
+                    }
+                    if pending_separator && !entries.is_empty() {
+                        entries.push(JumpListEntry::Separator);
+                    }
+                    pending_separator = false;
+                    enabled.insert(token.clone());
+                    entries.push(JumpListEntry::Task { token, label });
+                }
+                MenuBarItem::Separator => {
+                    if !entries.is_empty() {
+                        pending_separator = true;
+                    }
+                }
+                MenuBarItem::Status { .. } => {}
+            }
+        }
+        (entries, enabled)
+    }
+
+    pub(crate) fn jump_list_arguments(script: Option<&Path>, token: &str) -> String {
+        let escaped_token = token.replace('"', r#"\""#);
+        if let Some(script) = script {
+            format!(
+                "\"{}\" --solo-dock-action \"{escaped_token}\"",
+                script.display()
+            )
+        } else {
+            format!("--solo-dock-action \"{escaped_token}\"")
+        }
+    }
+
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn init_sta() -> Result<Self> {
+            use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+            use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            if hr == S_OK || hr == S_FALSE {
+                Ok(Self(true))
+            } else if hr == RPC_E_CHANGED_MODE {
+                Ok(Self(false))
+            } else {
+                Err(Error::from_reason(format!(
+                    "Failed to initialize COM for Jump List: {hr:?}"
+                )))
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            }
+        }
+    }
+
+    pub(crate) fn apply_jump_list(entries: &[JumpListEntry], app_id: &str) -> Result<()> {
+        use windows::core::{GUID, HSTRING, Interface};
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CLSCTX_INPROC_SERVER, StructuredStorage::PROPVARIANT,
+        };
+        use windows::Win32::UI::Shell::{
+            Common::{IObjectArray, IObjectCollection},
+            DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
+            PropertiesSystem::IPropertyStore,
+            ShellLink,
+        };
+
+        // System.Title ({F29F85E0-4FF9-1068-AB91-08002B27B3D9}, 2)
+        const PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0xf29f85e0_4ff9_1068_ab91_08002b27b3d9),
+            pid: 2,
+        };
+        // System.AppUserModel.IsDestListSeparator ({9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 6)
+        const PKEY_IS_DEST_LIST_SEPARATOR: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+            pid: 6,
+        };
+
+        let _com = ComGuard::init_sta()?;
+        let list: ICustomDestinationList = unsafe {
+            CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)
+        }
+        .map_err(|error| Error::from_reason(format!("Cannot create Jump List: {error}")))?;
+
+        // Solo always assigns an explicit AppUserModelID via `cx.set_app_identity`
+        // (`appId` option, or `dev.solo.app` by default). Windows requires the
+        // same AppID on `ICustomDestinationList` so the Jump List binds to the
+        // app's taskbar button.
+        let app_id_wide = HSTRING::from(app_id);
+
+        if entries.is_empty() {
+            // `DeleteList` can fail if no Jump List was ever committed for this
+            // AppID; clearing an already-absent list is a no-op.
+            let _ = unsafe { list.DeleteList(&app_id_wide) };
+            return Ok(());
+        }
+
+        unsafe { list.SetAppID(&app_id_wide) }
+            .map_err(|error| Error::from_reason(format!("Cannot set Jump List AppID: {error}")))?;
+
+        let exe = std::env::current_exe().map_err(|error| {
+            Error::from_reason(format!("Cannot determine current executable: {error}"))
+        })?;
+        let exe_wide = HSTRING::from(exe.as_os_str());
+        let script = crate::open_urls::windows_js_entry();
+
+        let mut slots = 0u32;
+        let _removed: IObjectArray = unsafe { list.BeginList(&mut slots) }
+            .map_err(|error| Error::from_reason(format!("Cannot begin Jump List: {error}")))?;
+
+        let tasks: IObjectCollection = unsafe {
+            CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)
+        }
+        .map_err(|error| Error::from_reason(format!("Cannot create Jump List tasks: {error}")))?;
+
+        for entry in entries {
+            let link: IShellLinkW = unsafe {
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            }
+            .map_err(|error| Error::from_reason(format!("Cannot create Jump List item: {error}")))?;
+
+            let store: IPropertyStore = link.cast().map_err(|error| {
+                Error::from_reason(format!("Cannot open Jump List property store: {error}"))
+            })?;
+
+            match entry {
+                JumpListEntry::Separator => {
+                    let is_sep = PROPVARIANT::from(true);
+                    unsafe {
+                        store.SetValue(&PKEY_IS_DEST_LIST_SEPARATOR, &is_sep)
+                            .and_then(|()| store.Commit())
+                    }
+                    .map_err(|error| {
+                        Error::from_reason(format!("Cannot build Jump List separator: {error}"))
+                    })?;
+                }
+                JumpListEntry::Task { token, label } => {
+                    let args = HSTRING::from(jump_list_arguments(script.as_deref(), token));
+                    let desc = HSTRING::from(label.as_str());
+                    let title = PROPVARIANT::from(label.as_str());
+                    unsafe {
+                        link.SetPath(&exe_wide)
+                            .and_then(|()| link.SetArguments(&args))
+                            .and_then(|()| link.SetDescription(&desc))
+                            .and_then(|()| store.SetValue(&PKEY_TITLE, &title))
+                            .and_then(|()| store.Commit())
+                    }
+                    .map_err(|error| {
+                        Error::from_reason(format!("Cannot build Jump List task: {error}"))
+                    })?;
+                }
+            }
+
+            unsafe { tasks.AddObject(&link) }.map_err(|error| {
+                Error::from_reason(format!("Cannot add Jump List item: {error}"))
+            })?;
+        }
+
+        unsafe {
+            list.AddUserTasks(&tasks)
+                .and_then(|()| list.CommitList())
+        }
+        .map_err(|error| Error::from_reason(format!("Cannot commit Jump List: {error}")))?;
+
+        Ok(())
+    }
+
+    pub(crate) fn replace_dock_menu(items: Vec<MenuBarItem>) -> Result<()> {
+        let (entries, enabled) = build_jump_list_entries(items);
+        let app_id = crate::renderer::current_app_id();
+        apply_jump_list(&entries, &app_id)?;
+        *ENABLED_TOKENS.lock().unwrap() = Some(enabled);
+        Ok(())
+    }
+
+    pub(crate) fn receive_action(token: String) {
+        let is_enabled = ENABLED_TOKENS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|enabled| enabled.contains(&token));
+        if !is_enabled {
+            return;
+        }
+        crate::renderer::emit_event_full(
+            &crate::renderer::app_event_callback(),
+            0,
+            DOCK_MENU_ACTION_EVENT,
+            |event| event.value = Some(token),
+        );
+    }
+}
+
+/// Forward a `--solo-dock-action` token received over the single-instance
+/// named pipe to the JS `dockMenuAction` listener.
+#[cfg(all(target_os = "windows", ui_thread))]
+pub(crate) fn receive_windows_dock_action(token: String) {
+    windows_jump_list::receive_action(token);
+}
+
+/// Replace the app-defined items of the Dock icon's menu (macOS) or taskbar
+/// Jump List (Windows). `items_json` is a JSON array of menu-bar items:
+/// `{type:"action",token,label,enabled,checked}`, `{type:"separator"}` or
+/// `{type:"status",label}`.
 #[napi]
 pub fn set_dock_menu(items_json: String) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let items: Vec<crate::menu_bar::MenuBarItem> = serde_json::from_str(&items_json)
-            .map_err(|error| Error::from_reason(format!("Invalid Dock menu: {error}")))?;
-        if let Some(label) = items.iter().find_map(|item| match item {
-            crate::menu_bar::MenuBarItem::Action { label, .. }
-            | crate::menu_bar::MenuBarItem::Status { label } => {
-                label.trim().is_empty().then_some(label)
-            }
-            crate::menu_bar::MenuBarItem::Separator => None,
-        }) {
-            return Err(Error::from_reason(format!("Invalid Dock menu label {label:?}")));
-        }
+        let items = parse_dock_items(&items_json)?;
         if !crate::renderer::worker_main::must_forward() {
             return Err(Error::from_reason("setDockMenu needs a running Solo app (worker mode)"));
         }
         crate::renderer::on_main(move || crate::renderer::app_update(|cx| replace_dock_menu(items, cx)))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "windows", ui_thread))]
+    {
+        let items = parse_dock_items(&items_json)?;
+        crate::renderer::with_ui_app("setDockMenu", move |_cx| {
+            windows_jump_list::replace_dock_menu(items)
+        })?
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "windows", ui_thread))))]
     {
         let _ = items_json;
-        Err(Error::from_reason("The Dock menu is supported only on macOS"))
+        Err(Error::from_reason(
+            "The Dock menu is supported only on macOS and Windows",
+        ))
     }
 }
 
@@ -469,5 +733,86 @@ mod recent_documents {
             assert!(stamp.ends_with('Z'));
             assert_eq!(stamp.len(), 20);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows", ui_thread))]
+mod windows_tests {
+    use super::windows_jump_list::*;
+    use crate::menu_bar::MenuBarItem;
+    use std::path::Path;
+
+    #[test]
+    fn maps_dock_items_to_jump_list_entries_and_normalizes_separators() {
+        let items = vec![
+            MenuBarItem::Separator,
+            MenuBarItem::Status { label: "Online".into() },
+            MenuBarItem::Action {
+                token: "1".into(),
+                label: "New Note".into(),
+                enabled: true,
+                checked: true,
+            },
+            MenuBarItem::Separator,
+            MenuBarItem::Separator,
+            MenuBarItem::Action {
+                token: "2".into(),
+                label: "Disabled".into(),
+                enabled: false,
+                checked: false,
+            },
+            MenuBarItem::Separator,
+            MenuBarItem::Action {
+                token: "3".into(),
+                label: "Sync Now".into(),
+                enabled: true,
+                checked: false,
+            },
+            MenuBarItem::Separator,
+        ];
+
+        let (entries, enabled) = build_jump_list_entries(items);
+        assert_eq!(
+            entries,
+            vec![
+                JumpListEntry::Task {
+                    token: "1".into(),
+                    label: "New Note".into(),
+                },
+                JumpListEntry::Separator,
+                JumpListEntry::Task {
+                    token: "3".into(),
+                    label: "Sync Now".into(),
+                },
+            ]
+        );
+        assert!(enabled.contains("1"));
+        assert!(!enabled.contains("2"));
+        assert!(enabled.contains("3"));
+    }
+
+    #[test]
+    fn formats_jump_list_arguments_for_compiled_and_script_apps() {
+        assert_eq!(
+            jump_list_arguments(None, "42"),
+            r#"--solo-dock-action "42""#
+        );
+        assert_eq!(
+            jump_list_arguments(Some(Path::new(r"C:\My App\dist\index.js")), "7"),
+            r#""C:\My App\dist\index.js" --solo-dock-action "7""#
+        );
+    }
+
+    #[test]
+    fn commits_and_clears_a_real_windows_jump_list() {
+        let app_id = format!("dev.solo.jump-list-test.{}", std::process::id());
+        let entries = vec![
+            JumpListEntry::Task {
+                token: "1".into(),
+                label: "Solo Jump List Test".into(),
+            },
+        ];
+        apply_jump_list(&entries, &app_id).unwrap();
+        apply_jump_list(&[], &app_id).unwrap();
     }
 }
