@@ -19,6 +19,7 @@ import {
   beep,
   createContextMenu,
   registerApplicationCommand,
+  showAlert,
   View,
   Text,
   Button,
@@ -405,7 +406,25 @@ export function TasksApp() {
     }
   })
   const [menuStatus, setMenuStatus] = createSignal("idle")
+  const [alertStatus, setAlertStatus] = createSignal("idle")
   const [beepStatus, setBeepStatus] = createSignal("idle")
+  const triggerAlert = () => {
+    setAlertStatus("open")
+    const first = showAlert({
+      message: "Delete 3 files?",
+      detail: "They move to the Trash.",
+      level: "warning",
+      buttons: ["Delete", "Keep", "Cancel"],
+    })
+    const second = showAlert({ message: "Second alert" }).then(
+      () => "allowed",
+      (err) => (String(err).includes("already open") ? "rejected" : `error:${String(err)}`),
+    )
+    void first.then(
+      async (index) => setAlertStatus(`answer:${index};concurrent:${await second}`),
+      (err) => setAlertStatus(`error:${String(err)}`),
+    )
+  }
   const triggerBeep = () => {
     try {
       beep()
@@ -741,6 +760,36 @@ export function TasksApp() {
           onClick={() => setCommandMounted((v) => !v)}
         >
           <Text style={{ color: "#cdd6f4", fontSize: 11 }}>Mount Cmd</Text>
+        </div>
+      </View>
+      <View
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          marginTop: 4,
+        }}
+      >
+        <Text testId="alert-status" style={{ fontSize: 12, color: "#a6adc8" }}>
+          {alertStatus()}
+        </Text>
+        <div
+          testId="show-alert-btn"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            backgroundColor: "#313244",
+            cursor: "pointer",
+          }}
+          onClick={triggerAlert}
+        >
+          <Text style={{ color: "#cdd6f4", fontSize: 11 }}>Alert</Text>
         </div>
       </View>
     </View>
