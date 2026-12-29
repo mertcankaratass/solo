@@ -15,17 +15,27 @@ function isThermalState(value: unknown): value is ThermalState {
   return value === "nominal" || value === "fair" || value === "serious" || value === "critical"
 }
 
-/** Hide the application, as its Hide menu command does (macOS). */
+/**
+ * Hide the application: as its Hide menu command (Cmd+H) on macOS, or by
+ * hiding every open Solo window on Windows (restored when the app is shown
+ * again via `showWindow`). Throws on Linux.
+ */
 export function hideApplication(): void {
   native.hideApplication()
 }
 
-/** Hide every other application, as Hide Others does (macOS). */
+/**
+ * Hide every other application, as Hide Others does (macOS). Throws on Linux
+ * and Windows, where there is no system-wide equivalent.
+ */
 export function hideOtherApplications(): void {
   native.hideOtherApplications()
 }
 
-/** Show the applications hidden by Hide Others, as Show All does (macOS). */
+/**
+ * Show the applications hidden by Hide Others, as Show All does (macOS).
+ * Throws on Linux and Windows, where there is no system-wide equivalent.
+ */
 export function showAllApplications(): void {
   native.showAllApplications()
 }

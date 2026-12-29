@@ -1879,6 +1879,128 @@ if (scenario === "menubar-lifecycle-and-tray") {
     45_000,
   )
 
+  it.runIf(process.platform === "win32")(
+    "hides and restores Windows application windows via hideApplication and rejects other-app calls",
+    async () => {
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-hide-"))
+      const probePath = join(workDir, "probe.mjs")
+      const nativePath = fileURLToPath(
+        new URL("../../packages/native/index.js", import.meta.url),
+      )
+
+      writeFileSync(
+        probePath,
+        `import { dlopen, FFIType } from "bun:ffi"
+import { createRequire } from "node:module"
+
+const require = createRequire(import.meta.url)
+const native = require(${JSON.stringify(nativePath)})
+const { SoloRenderer, hideApplication, hideOtherApplications, showAllApplications } = native
+
+const user32 = dlopen("user32.dll", {
+  FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u64 },
+  IsWindow: { args: [FFIType.u64], returns: FFIType.i32 },
+  IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 },
+})
+
+const toWide = (s) => Buffer.from(s + "\\0", "utf16le")
+const findByTitle = (title) => Number(user32.symbols.FindWindowW(null, toWide(title)))
+const isWindow = (hwnd) => hwnd !== 0 && user32.symbols.IsWindow(hwnd) !== 0
+const isVisible = (hwnd) => hwnd !== 0 && user32.symbols.IsWindowVisible(hwnd) !== 0
+
+const waitUntil = async (fn, ms = 5000) => {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (fn()) return true
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return false
+}
+
+const suffix = String(process.pid)
+const mainTitle = \`Solo Hide Main \${suffix}\`
+const secTitle = \`Solo Hide Secondary \${suffix}\`
+
+const renderer = new SoloRenderer()
+renderer.init({ title: mainTitle, width: 320, height: 220 })
+
+const mainHwnd = await (async () => {
+  await waitUntil(() => {
+    const h = findByTitle(mainTitle)
+    return h !== 0 && isVisible(h)
+  })
+  return findByTitle(mainTitle)
+})()
+
+renderer.applyBatch(JSON.stringify([["createElement", 10, "div"]]))
+renderer.openWindow(10, { title: secTitle, width: 260, height: 180 })
+const secHwnd = await (async () => {
+  await waitUntil(() => {
+    const h = findByTitle(secTitle)
+    return h !== 0 && isVisible(h)
+  })
+  return findByTitle(secTitle)
+})()
+
+const visibleBeforeHide = isVisible(mainHwnd) && isVisible(secHwnd)
+
+hideApplication()
+const hiddenBoth = await waitUntil(() => !isVisible(mainHwnd) && !isVisible(secHwnd))
+const stillExistWhileHidden = isWindow(mainHwnd) && isWindow(secHwnd)
+
+let hideOthersError = ""
+try {
+  hideOtherApplications()
+} catch (err) {
+  hideOthersError = String(err?.message ?? err)
+}
+
+let showAllError = ""
+try {
+  showAllApplications()
+} catch (err) {
+  showAllError = String(err?.message ?? err)
+}
+
+renderer.showWindow()
+const restoredBoth = await waitUntil(() => isVisible(mainHwnd) && isVisible(secHwnd))
+
+console.log(JSON.stringify({
+  visibleBeforeHide,
+  hiddenBoth,
+  stillExistWhileHidden,
+  hideOthersRejected: hideOthersError.includes("only on macOS"),
+  showAllRejected: showAllError.includes("only on macOS"),
+  restoredBoth,
+}))
+process.exit(0)
+`,
+      )
+
+      try {
+        const res = spawnSync("bun", [probePath], {
+          encoding: "utf8",
+          timeout: 25_000,
+        })
+        if (res.status !== 0) {
+          throw new Error(`hideApplication probe failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        expect(JSON.parse(line)).toEqual({
+          visibleBeforeHide: true,
+          hiddenBoth: true,
+          stillExistWhileHidden: true,
+          hideOthersRejected: true,
+          showAllRejected: true,
+          restoredBoth: true,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   /** Poll `getAllText` until some entry contains `needle`. */
   async function waitForText(app: App, needle: string): Promise<string[]> {
     const deadline = Date.now() + 10_000
