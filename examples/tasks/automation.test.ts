@@ -1295,6 +1295,246 @@ try {
     30_000,
   )
 
+  it.runIf(process.platform === "win32")(
+    "verifies file drop paths, innermost target routing, OLE registration, and fileDragOver hover/leave on Windows",
+    () => {
+      const nativeIndex = fileURLToPath(new URL("../../packages/native/index.js", import.meta.url))
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-207-"))
+      const probePath = join(workDir, "probe.ts")
+      writeFileSync(
+        probePath,
+        `
+import { dlopen, FFIType } from "bun:ffi"
+import { existsSync, readFileSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { inflateSync } from "node:zlib"
+import { SoloRenderer } from ${JSON.stringify(nativeIndex)}
+
+const user32 = dlopen("user32.dll", {
+  FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  GetPropW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+})
+const wide = (s: string) => Buffer.from(s + "\\0", "utf16le")
+
+function readPngPixel(path: string, x: number, y: number): { width: number; height: number; rgb: [number, number, number] } {
+  const buf = readFileSync(path)
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  const colorType = buf[25]
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 4
+  const chunks: Buffer[] = []
+  let offset = 8
+  while (offset < buf.length) {
+    const len = buf.readUInt32BE(offset)
+    const type = buf.subarray(offset + 4, offset + 8).toString("ascii")
+    if (type === "IDAT") chunks.push(buf.subarray(offset + 8, offset + 8 + len))
+    offset += 12 + len
+  }
+  const raw = inflateSync(Buffer.concat(chunks))
+  const stride = width * bpp
+  const decoded = Buffer.alloc(height * stride)
+  const paeth = (a: number, b: number, c: number) => {
+    const p = a + b - c
+    const pa = Math.abs(p - a)
+    const pb = Math.abs(p - b)
+    const pc = Math.abs(p - c)
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+  }
+  for (let row = 0; row < height; row++) {
+    const filter = raw[row * (stride + 1)]
+    for (let col = 0; col < stride; col++) {
+      const val = raw[row * (stride + 1) + 1 + col]
+      const a = col >= bpp ? decoded[row * stride + col - bpp] : 0
+      const b = row > 0 ? decoded[(row - 1) * stride + col] : 0
+      const c = row > 0 && col >= bpp ? decoded[(row - 1) * stride + col - bpp] : 0
+      let out = val
+      if (filter === 1) out = (val + a) & 0xff
+      else if (filter === 2) out = (val + b) & 0xff
+      else if (filter === 3) out = (val + ((a + b) >> 1)) & 0xff
+      else if (filter === 4) out = (val + paeth(a, b, c)) & 0xff
+      decoded[row * stride + col] = out
+    }
+  }
+  const px = Math.max(0, Math.min(width - 1, Math.round(x)))
+  const py = Math.max(0, Math.min(height - 1, Math.round(y)))
+  const idx = py * stride + px * bpp
+  return { width, height, rgb: [decoded[idx], decoded[idx + 1], decoded[idx + 2]] }
+}
+
+const workDir = ${JSON.stringify(workDir)}
+const drops: Array<{ id: number; x?: number; y?: number; paths?: string[] }> = []
+
+const renderer = new SoloRenderer((err, event) => {
+  if (err || !event) return
+  if (event.eventType === "fileDrop") {
+    drops.push({ id: event.elementId, x: event.x, y: event.y, paths: event.paths })
+  }
+})
+
+const title = \`SoloWin207_\${process.pid}\`
+renderer.init({ title, width: 420, height: 320 })
+
+try {
+  const hwnd = Number(user32.symbols.FindWindowW(wide("Zed::Window"), wide(title)))
+  const oleDropTargetRegistered =
+    hwnd !== 0 && Number(user32.symbols.GetPropW(hwnd, wide("OleDropTargetInterface"))) !== 0
+
+  renderer.applyBatch(JSON.stringify([
+    ["createElement", 1, "div"],
+    ["setStyle", 1, { width: "100%", height: "100%", backgroundColor: "#000000" }],
+    ["createElement", 2, "div"],
+    ["setStyle", 2, {
+      width: 300,
+      height: 200,
+      backgroundColor: "#000040",
+      fileDragOver: { backgroundColor: "#00aa00" },
+    }],
+    ["setEventListener", 2, "fileDrop", true],
+    ["createElement", 3, "div"],
+    ["setStyle", 3, {
+      width: 120,
+      height: 80,
+      backgroundColor: "#000080",
+      fileDragOver: { backgroundColor: "#ff0000" },
+    }],
+    ["setEventListener", 3, "fileDrop", true],
+    ["appendChild", 2, 3],
+    ["appendChild", 1, 2],
+  ]))
+  renderer.setRoot(1)
+  renderer.flush()
+
+  const winSize = renderer.getWindowSize()
+  let shot = 0
+  async function waitForRgb(
+    lx: number,
+    ly: number,
+    predicate: (rgb: [number, number, number]) => boolean,
+  ): Promise<boolean> {
+    const deadline = Date.now() + 3_000
+    while (Date.now() < deadline) {
+      const pngPath = join(workDir, \`shot-\${shot++}.png\`)
+      if (existsSync(pngPath)) rmSync(pngPath)
+      renderer.flush()
+      renderer.captureScreenshot(pngPath)
+      const head = readPngPixel(pngPath, 0, 0)
+      const px = lx * (head.width / winSize.width)
+      const py = ly * (head.height / winSize.height)
+      const { rgb } = readPngPixel(pngPath, px, py)
+      rmSync(pngPath, { force: true })
+      if (predicate(rgb)) return true
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    return false
+  }
+
+  async function waitForDrops(count: number): Promise<boolean> {
+    const deadline = Date.now() + 3_000
+    while (Date.now() < deadline && drops.length < count) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    return drops.length === count
+  }
+
+  const isInnerIdle = ([r, g, b]: [number, number, number]) => r < 30 && g < 30 && b > 100
+  const isInnerHover = ([r, g, b]: [number, number, number]) => r > 200 && g < 30 && b < 30
+  const isOuterIdle = ([r, g, b]: [number, number, number]) => r < 30 && g < 30 && b > 40 && b < 90
+  const isOuterHover = ([r, g, b]: [number, number, number]) => r < 30 && g > 140 && b < 30
+
+  const singleFile = ["C:\\\\Users\\\\demo\\\\notes.txt"]
+  const multiFiles = [
+    "C:\\\\Users\\\\demo\\\\My Report (2026).pdf",
+    "C:\\\\Users\\\\demo\\\\Ünlü Klasör\\\\dosya 世界.md",
+  ]
+
+  const idleInnerOk = await waitForRgb(60, 40, isInnerIdle)
+
+  // Hover inner -> fileDragOver highlights inner red.
+  renderer.simulateFileDragOver(singleFile, 60, 40)
+  const hoverInnerOk = await waitForRgb(60, 40, isInnerHover)
+
+  // Move to outer -> inner unhighlights (leave) and outer highlights green (enter).
+  renderer.simulateFileDragOver(singleFile, 200, 150)
+  const leaveInnerOk = await waitForRgb(60, 40, isInnerIdle)
+  const hoverOuterOk = await waitForRgb(200, 150, isOuterHover)
+
+  // Move outside both targets -> outer unhighlights (leave).
+  renderer.simulateFileDragOver(singleFile, 360, 260)
+  const leaveOuterOk = await waitForRgb(200, 150, isOuterIdle)
+
+  // Drop single file on inner -> innermost target receives it and highlight clears.
+  renderer.simulateFileDrop(singleFile, 60, 40)
+  const gotSingleDrop = await waitForDrops(1)
+  const clearedAfterDropOk = await waitForRgb(60, 40, isInnerIdle)
+
+  // Drop multiple files (with spaces & Unicode) on outer -> outer receives them in order.
+  renderer.simulateFileDrop(multiFiles, 200, 150)
+  const gotMultiDrop = await waitForDrops(2)
+
+  // Drop outside any drop target -> ignored.
+  renderer.simulateFileDrop(singleFile, 360, 260)
+  await new Promise((r) => setTimeout(r, 150))
+
+  console.log(JSON.stringify({
+    oleDropTargetRegistered,
+    idleInnerOk,
+    hoverInnerOk,
+    leaveInnerOk,
+    hoverOuterOk,
+    leaveOuterOk,
+    gotSingleDrop,
+    clearedAfterDropOk,
+    gotMultiDrop,
+    drops,
+  }))
+} finally {
+  renderer.quitApplication()
+  process.exit(0)
+}
+`,
+      )
+
+      try {
+        const res = spawnSync("bun", [probePath], { encoding: "utf8", timeout: 25_000 })
+        if (res.status !== 0) {
+          throw new Error(`Windows file-drop probe failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        expect(JSON.parse(line)).toEqual({
+          oleDropTargetRegistered: true,
+          idleInnerOk: true,
+          hoverInnerOk: true,
+          leaveInnerOk: true,
+          hoverOuterOk: true,
+          leaveOuterOk: true,
+          gotSingleDrop: true,
+          clearedAfterDropOk: true,
+          gotMultiDrop: true,
+          drops: [
+            {
+              id: 3,
+              x: 60,
+              y: 40,
+              paths: ["C:\\Users\\demo\\notes.txt"],
+            },
+            {
+              id: 2,
+              x: 200,
+              y: 150,
+              paths: [
+                "C:\\Users\\demo\\My Report (2026).pdf",
+                "C:\\Users\\demo\\Ünlü Klasör\\dosya 世界.md",
+              ],
+            },
+          ],
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   /** Poll `getAllText` until some entry contains `needle`. */
   async function waitForText(app: App, needle: string): Promise<string[]> {
     const deadline = Date.now() + 10_000
