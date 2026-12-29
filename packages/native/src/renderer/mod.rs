@@ -164,6 +164,24 @@ mod application_lifecycle_tests {
         assert_eq!(quit_mode_for_options(&background), gpui::QuitMode::Explicit);
     }
 
+    #[cfg(ui_thread)]
+    #[test]
+    fn appearance_changes_update_the_value_read_while_the_window_is_closed() {
+        UI_APPLICATION.with(|state| {
+            *state.borrow_mut() = Some(UiApplication {
+                options: WindowOptions::default(),
+                tree: Arc::new(Mutex::new(RetainedTree::new())),
+                callback: None,
+                selection: SharedSelection::default(),
+                appearance_token: None,
+                last_appearance: "light".to_string(),
+            })
+        });
+        record_system_appearance("dark");
+        let saved = UI_APPLICATION.with(|state| state.borrow_mut().take().unwrap().last_appearance);
+        assert_eq!(saved, "dark");
+    }
+
     #[test]
     fn menu_bar_icon_path_must_be_absolute() {
         let relative = MenuBarOptions {
@@ -1336,7 +1354,13 @@ fn record_system_appearance(appearance: &str) {
             state.last_appearance = appearance.to_string();
         }
     });
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(ui_thread)]
+    UI_APPLICATION.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.last_appearance = appearance.to_string();
+        }
+    });
+    #[cfg(not(any(target_os = "macos", ui_thread)))]
     let _ = appearance;
 }
 
