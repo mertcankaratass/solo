@@ -126,10 +126,11 @@ describeNative("openWindow on the test renderer", () => {
     expect(renderer.isWindowDocumentEdited(inspector.id)).toBe(false)
     expect(renderer.getWindowDocumentPath(inspector.id)).toBeNull()
 
+    const docPath = process.platform === "win32" ? "C:\\Users\\me\\notes.txt" : "/Users/me/notes.txt"
     inspector.setDocumentEdited(true)
-    inspector.setDocumentPath("/Users/me/notes.txt")
+    inspector.setDocumentPath(docPath)
     expect(renderer.isWindowDocumentEdited(inspector.id)).toBe(true)
-    expect(renderer.getWindowDocumentPath(inspector.id)).toBe("/Users/me/notes.txt")
+    expect(renderer.getWindowDocumentPath(inspector.id)).toBe(docPath)
     // The main window keeps its own state.
     expect(renderer.isWindowDocumentEdited()).toBe(false)
     expect(renderer.getWindowDocumentPath()).toBeNull()

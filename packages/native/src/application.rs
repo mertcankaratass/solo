@@ -103,7 +103,7 @@ fn with_app<R: Send + 'static>(
 ) -> Result<R> {
     // Native Solid tests run the same app helpers against
     // `TestSoloRenderer`'s GPUI app on this thread, not the UI thread.
-    #[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux")))]
+    #[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     if crate::test_renderer::has_app() {
         return crate::test_renderer::with_app(f)
             .ok_or_else(|| Error::from_reason(format!("{action} needs a running Solo app")));
@@ -229,8 +229,9 @@ pub fn get_thermal_state() -> Result<String> {
             thermal_state_name(cx.thermal_state()).to_string()
         })
     }
-    // GPUI always reports `Nominal` on Linux, so a constant would look like a
-    // reading while no thermal feed exists. Say so instead.
+    // GPUI always reports `Nominal` on Linux and Windows, and Windows exposes
+    // no public user-mode API that maps honestly onto the four thermal levels.
+    // Report an error rather than returning a constant reading.
     #[cfg(not(target_os = "macos"))]
     {
         Err(Error::from_reason(
@@ -353,5 +354,16 @@ mod tests {
 
         let show_all_err = show_all_applications().unwrap_err();
         assert!(show_all_err.reason.contains("only on macOS"), "{}", show_all_err.reason);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_thermal_state_reports_unsupported() {
+        let err = get_thermal_state().unwrap_err();
+        assert!(
+            err.reason.contains("only on macOS"),
+            "unexpected thermal state error: {}",
+            err.reason
+        );
     }
 }

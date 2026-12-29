@@ -1,11 +1,11 @@
 /// GPU-backed test harness for @solo/solid.
 ///
 /// Mounts Solid trees through the native TestSoloRenderer, so tests
-/// exercise the same GPUI pipeline as production: Metal on macOS, wgpu
-/// (Vulkan) on Linux. Building the native module without `test-support`
-/// leaves hasNativeTestRenderer false, and the suites using this harness
-/// skip themselves; headless coverage then comes from MockNativeRenderer-
-/// based tests instead.
+/// exercise the same GPUI pipeline as production: Metal on macOS, wgpu on
+/// Linux (Vulkan) and Windows (DX12/Vulkan/WARP). Building the native module
+/// without `test-support` leaves hasNativeTestRenderer false, and the suites
+/// using this harness skip themselves; headless coverage then comes from
+/// MockNativeRenderer-based tests instead.
 
 import { createRequire } from "node:module"
 import type { EventPayload } from "@solo/native"

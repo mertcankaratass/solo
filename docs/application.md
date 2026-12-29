@@ -96,6 +96,12 @@ On Windows:
 - `hideOtherApplications()` and `showAllApplications()` throw: Windows has no
   system-wide "hide other applications" mechanism, and GPUI's Windows backend
   leaves them unimplemented.
+- `createThermalState()` throws: Windows exposes no public user-mode API that
+  maps honestly onto the `nominal` / `fair` / `serious` / `critical` thermal
+  levels (Win32 effective power modes reflect power-plan sliders rather than
+  thermal pressure, and raw thermal zone queries are legacy/OEM-specific), and
+  GPUI's Windows backend always reports `Nominal`. Solo throws instead of
+  returning a constant reading.
 - `beep()` plays the default system sound via `MessageBeep(MB_OK)` with or
   without an open window.
 - The other Windows application controls above are untested or unsupported.

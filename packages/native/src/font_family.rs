@@ -15,7 +15,22 @@ pub(crate) fn resolve(family: &str) -> SharedString {
     if let Some(resolved) = linux::generic(family) {
         return resolved;
     }
+    #[cfg(target_os = "windows")]
+    if let Some(resolved) = windows_generic(family) {
+        return resolved;
+    }
     SharedString::from(family.to_owned())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_generic(family: &str) -> Option<SharedString> {
+    let resolved = match family {
+        "monospace" => crate::theme::system_mono(),
+        "sans-serif" | "system-ui" => crate::theme::system_sans(),
+        "serif" => "Georgia",
+        _ => return None,
+    };
+    Some(SharedString::from(resolved))
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

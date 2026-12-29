@@ -3,9 +3,8 @@
 Pull requests and pushes to main run the CI workflow (build.yml), which runs
 Check and then Build. A pushed v* tag runs the Release workflow (ship.yml):
 Check, Build, then a GitHub release carrying, for every target, the lean
-native binding and an automation-enabled one, the test-renderer binding for
-macOS and Linux, the macOS menu helpers, and tarballs of @solo/solid and
-@solo/native's loader.
+native binding, an automation-enabled one, and the test-renderer binding, plus
+the macOS menu helpers, and tarballs of @solo/solid and @solo/native's loader.
 
 Run `omniship generate` after editing this file and commit the regenerated
 files with it.
@@ -231,22 +230,29 @@ def check(stage):
         ),
     )
     def windows_test(ctx):
-        # Windows has no GPU test renderer, so only the tasks suite runs: it
-        # drives a live app, which needs the automation feature.
         run(ctx, "bun", "install")
+        # The tasks suite drives a live app, which needs the automation
+        # feature that release bindings leave out.
         run(ctx, "bun", "run", "build:release:full", cwd=NATIVE)
         restore_generated_bindings(ctx)
-        # The single-instance named pipe is Windows-only code, and the saved
-        # appearance is UI-thread code that macOS does not compile. The lib tests
-        # need test-support (gpui test contexts, syntax grammars), as on macOS.
+        # The single-instance named pipe and Windows application-control tests
+        # are Windows-only code, and the saved appearance is UI-thread code
+        # that macOS does not compile. The lib tests need test-support (gpui
+        # test contexts, syntax grammars), as on macOS.
         run(
             ctx, "cargo", "nextest", "run", "--locked", "--features", "test-support",
-            "--lib", "open_urls::", "appearance_changes_", cwd=NATIVE,
+            "--lib", "open_urls::", "appearance_changes_", "application::tests::", cwd=NATIVE,
         )  # fmt: skip
         load_binding(ctx, "solo-native.win32-x64-msvc.node")
         run(ctx, "bun", "run", "build", cwd="packages/solid")
         run(ctx, "bun", "run", "build:automation", cwd="examples/tasks")
         run(ctx, "bun", "run", "test", cwd="examples/tasks")
+
+        # The Solid native suites mount GPUI's headless TestPlatform windows
+        # with wgpu (DX12 / WARP on CI), which need the test-support binding.
+        run(ctx, "bun", "run", "build:debug", cwd=NATIVE)
+        restore_generated_bindings(ctx)
+        run(ctx, "bun", "run", "test", cwd="packages/solid")
 
     @stage.task(
         requires=[BUN],
@@ -335,13 +341,11 @@ def build(stage):
         built = [binding]
         linux = platform in (Platform.LINUX_X86_64, Platform.LINUX_ARM64)
         # Every build writes `binding`, so the lean one is built last and the
-        # others are renamed. @solo/solid/testing needs the test renderer,
-        # which Windows does not have.
-        if darwin or linux:
-            testing = f"solo-native-testing.{suffix}.node"
-            run(ctx, "bun", "run", "build", "--target", target, cwd=NATIVE)
-            shutil.move(ctx.workspace / NATIVE / binding, ctx.workspace / NATIVE / testing)
-            built.append(testing)
+        # others are renamed. @solo/solid/testing needs the test renderer.
+        testing = f"solo-native-testing.{suffix}.node"
+        run(ctx, "bun", "run", "build", "--target", target, cwd=NATIVE)
+        shutil.move(ctx.workspace / NATIVE / binding, ctx.workspace / NATIVE / testing)
+        built.append(testing)
         # Apps tested through automation (solidUniversal({ automation: true }))
         # need the automation feature.
         automation = f"solo-native-automation.{suffix}.node"

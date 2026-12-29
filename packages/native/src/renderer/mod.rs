@@ -5123,7 +5123,7 @@ macro_rules! tree_mutation_api {
         }
     };
 }
-#[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub(crate) use tree_mutation_api;
 
 tree_mutation_api!(SoloRenderer);

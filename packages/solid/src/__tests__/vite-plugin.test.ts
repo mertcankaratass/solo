@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { solidUniversal } from "../vite.js"
 
 type ConfigHook = (config: object, env: { command: "build" | "serve"; mode: string }) => void
@@ -15,11 +16,13 @@ async function resolveFor(env: { command: "build" | "serve"; mode: string }, id:
 }
 
 describe("solidUniversal Solid build selection", () => {
+  const posix = (p: string | undefined) => p?.replaceAll("\\", "/")
+
   it("bundles Solid's production client builds for production app builds", async () => {
     const env = { command: "build", mode: "production" } as const
-    expect(await resolveFor(env, "solid-js")).toMatch(/\/solid-js\/dist\/solid\.js$/)
-    expect(await resolveFor(env, "@solidjs/signals")).toMatch(/\/@solidjs\/signals\/dist\/prod\/index\.js$/)
-    expect(await resolveFor(env, "@solidjs/universal")).toMatch(/\/@solidjs\/universal\/dist\/universal\.js$/)
+    expect(posix(await resolveFor(env, "solid-js"))).toMatch(/\/solid-js\/dist\/solid\.js$/)
+    expect(posix(await resolveFor(env, "@solidjs/signals"))).toMatch(/\/@solidjs\/signals\/dist\/prod\/index\.js$/)
+    expect(posix(await resolveFor(env, "@solidjs/universal"))).toMatch(/\/@solidjs\/universal\/dist\/universal\.js$/)
   })
 
   it("keeps Solid's dev builds for tests and development-mode builds", async () => {
@@ -27,9 +30,9 @@ describe("solidUniversal Solid build selection", () => {
       { command: "serve", mode: "test" },
       { command: "build", mode: "development" },
     ] as const) {
-      expect(await resolveFor(env, "solid-js")).toMatch(/\/solid-js\/dist\/solid\.dev\.js$/)
-      expect(await resolveFor(env, "@solidjs/signals")).toMatch(/\/@solidjs\/signals\/dist\/dev\.js$/)
-      expect(await resolveFor(env, "@solidjs/universal")).toMatch(/\/@solidjs\/universal\/dist\/universal\.dev\.js$/)
+      expect(posix(await resolveFor(env, "solid-js"))).toMatch(/\/solid-js\/dist\/solid\.dev\.js$/)
+      expect(posix(await resolveFor(env, "@solidjs/signals"))).toMatch(/\/@solidjs\/signals\/dist\/dev\.js$/)
+      expect(posix(await resolveFor(env, "@solidjs/universal"))).toMatch(/\/@solidjs\/universal\/dist\/universal\.dev\.js$/)
     }
   })
 })
@@ -148,8 +151,8 @@ describe("solidUniversal app info", () => {
 })
 
 describe("solidUniversal automation", () => {
-  const pluginDir = new URL("..", import.meta.url).pathname
-  const importer = `${pluginDir}root.ts`
+  const pluginDir = fileURLToPath(new URL("..", import.meta.url))
+  const importer = join(pluginDir, "root.ts")
   type Context = { resolve: (id: string, importer: string) => Promise<{ id: string }> }
   const context: Context = { resolve: async (id) => ({ id: `resolved:${id}` }) }
 

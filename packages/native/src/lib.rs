@@ -38,7 +38,7 @@ mod syntax;
 mod text;
 mod theme;
 
-#[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(feature = "test-support", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod test_renderer;
 
 pub use credentials::*;
