@@ -18,6 +18,7 @@ import { createStore } from "solid-js"
 import {
   beep,
   createContextMenu,
+  createSystemAppearance,
   registerApplicationCommand,
   View,
   Text,
@@ -190,6 +191,15 @@ function RefreshCommand(props: { enabled: () => boolean; onRun: () => void }) {
     run: props.onRun,
   })
   return null
+}
+
+function AppearanceStatus() {
+  const appearance = createSystemAppearance()
+  return (
+    <Text testId="system-appearance" style={{ fontSize: 12, color: "#a6adc8" }}>
+      {`appearance:${appearance()}`}
+    </Text>
+  )
 }
 
 function StatsWindow(props: {
@@ -417,6 +427,7 @@ export function TasksApp() {
   const [commandCount, setCommandCount] = createSignal(0)
   const [commandEnabled, setCommandEnabled] = createSignal(true)
   const [commandMounted, setCommandMounted] = createSignal(true)
+  const [appearanceMounted, setAppearanceMounted] = createSignal(true)
   const [filter, setFilter] = createSignal<Filter>("all")
   const visibleTasks = createMemo(() => {
     const show = filter()
@@ -741,6 +752,36 @@ export function TasksApp() {
           onClick={() => setCommandMounted((v) => !v)}
         >
           <Text style={{ color: "#cdd6f4", fontSize: 11 }}>Mount Cmd</Text>
+        </div>
+      </View>
+      <View
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          marginTop: 4,
+        }}
+      >
+        <Show when={appearanceMounted()}>
+          <AppearanceStatus />
+        </Show>
+        <div
+          testId="toggle-appearance-mounted"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            backgroundColor: "#313244",
+            cursor: "pointer",
+          }}
+          onClick={() => setAppearanceMounted((v) => !v)}
+        >
+          <Text style={{ color: "#cdd6f4", fontSize: 11 }}>Mount Appearance</Text>
         </div>
       </View>
     </View>
