@@ -517,6 +517,50 @@ describe("tasks app automation", () => {
     }
   }, 30_000)
 
+  it("reports system appearance matching the host OS and survives observer remount", async () => {
+    const app = await launchTasksApp()
+    try {
+      const readout = app.getByTestId("system-appearance")
+      await readout.waitFor({ timeoutMs: 15_000 })
+      const initial = await readout.textContent()
+      expect(initial).toMatch(/^appearance:(light|dark)$/)
+
+      if (process.platform === "win32") {
+        const reg = spawnSync(
+          "reg",
+          [
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+          ],
+          { encoding: "utf8" },
+        )
+        const match = reg.status === 0 ? reg.stdout.match(/AppsUseLightTheme\s+REG_DWORD\s+0x([0-9a-f]+)/i) : null
+        if (match) {
+          const expected = parseInt(match[1]!, 16) === 0 ? "appearance:dark" : "appearance:light"
+          expect(initial).toBe(expected)
+        }
+      }
+
+      // Unmount and remount the consumer to exercise native observer disposal
+      // and re-subscription on the live window.
+      const toggle = app.getByTestId("toggle-appearance-mounted")
+      await toggle.click()
+      const unmountDeadline = Date.now() + 5_000
+      while (Date.now() < unmountDeadline && (await readout.count()) > 0) {
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      expect(await readout.count()).toBe(0)
+
+      await toggle.click()
+      await readout.waitFor({ timeoutMs: 5_000 })
+      expect(await readout.textContent()).toBe(initial)
+    } finally {
+      await app.close()
+    }
+  }, 30_000)
+
   it.skipIf(process.platform === "darwin")(
     "shows an in-window alert, rejects a concurrent alert, and answers via Escape and Enter",
     async () => {

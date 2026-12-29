@@ -40,8 +40,12 @@ Light/vibrant-light and dark/vibrant-dark normalize to light and dark respective
 On Linux, GPUI reads the desktop's `color-scheme` from xdg-desktop-portal
 through its Wayland backend and notifies subscribers when it changes. The X11
 backend has no appearance feed yet, so under X11 the accessor reports `light`
-and never changes; use an explicit preference there. The Windows backend uses
-the same UI-thread path but is untested.
+and never changes; use an explicit preference there.
+
+On Windows, GPUI reads the system app mode (`AppsUseLightTheme` via WinRT
+`UISettings`) and delivers live updates when Windows broadcasts
+`WM_SETTINGCHANGE` (`ImmersiveColorSet`), such as when switching Light and Dark
+mode in Windows Settings.
 
 A renderer without the native capability throws an explicit error. The accessor
 never changes the desktop's settings.
