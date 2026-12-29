@@ -1,7 +1,8 @@
 # Native alerts
 
 `showAlert` shows a native alert — an `NSAlert` sheet on macOS, an in-window
-prompt on Linux — and resolves to the index of the button the user clicked.
+prompt on Linux and Windows — and resolves to the index of the button the user
+clicked.
 
 ```ts
 import { showAlert } from "@solo/solid"
@@ -48,16 +49,17 @@ the promise rejects. It never resolves to a made-up index.
 
 ## Platforms
 
-macOS presents a native `NSAlert` sheet. Linux has no platform prompt, so Solo
-draws its own overlay inside the window: message, optional detail, and the
-buttons in order, with Enter and Escape wired as described above. The window
-keeps its normal frame and the overlay takes keyboard focus while it is open.
+macOS presents a native `NSAlert` sheet. Linux and Windows draw Solo's own
+in-window overlay (`SoloPrompt`): message, optional detail, and the buttons in
+order, following the window's light or dark appearance, with Enter and Escape
+wired as described above. The window keeps its normal frame and the overlay
+takes keyboard focus while it is open.
 
-On Linux the overlay's strings are painted through Solo's text pipeline, so
-`getPaintedText()` includes the message, detail and button labels. Automation
-answers an alert with `keystrokes("enter")` or `keystrokes("escape")`, or by
-clicking a button's painted bounds. Windows and renderers without the
-capability reject explicitly.
+On Linux and Windows the overlay's strings are painted through Solo's text
+pipeline, so `getPaintedText()` includes the message, detail and button labels.
+Automation answers an alert with `keystrokes("enter")` or
+`keystrokes("escape")`, or by clicking a button's painted bounds. Renderers
+without the capability reject explicitly.
 
 ## Verification
 
@@ -67,9 +69,10 @@ prompt: GPU-backed tests read it with `pendingAlert()` and click a button
 with `answerAlert(index)`, and they cover the index result, the rejected
 second alert and attaching to an `openWindow` window.
 
-On Linux the prompt builder has unit tests for the Enter and Escape button
-choices, and the alert's strings appear in `getPaintedText()` once a frame
-paints them.
+On Linux and Windows the prompt builder has unit tests for the Enter/Escape
+button choices and light/dark appearance tokens, and the `examples/tasks`
+automation suite exercises the live overlay (painted text, concurrent-alert
+rejection, Escape and Enter answers).
 
 For manual verification:
 

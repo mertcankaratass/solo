@@ -1,6 +1,6 @@
 # Native file dialogs
 
-`@solo/solid` exposes macOS file-open, folder-open and save-destination
+`@solo/solid` exposes native file-open, folder-open and save-destination
 dialogs as typed, asynchronous functions. Applications receive paths only; Solo never reads,
 writes, validates, or creates the selected files.
 
@@ -42,11 +42,12 @@ if (destination !== null) {
 `initialDirectory` must be absolute and defaults to the process working
 directory. File-extension filtering is not supported by the pinned GPUI API.
 
-Dialogs open through xdg-desktop-portal's FileChooser on Linux and through
-`NSOpenPanel`/`NSSavePanel` on macOS. A missing or unreachable portal rejects
-with the platform's message instead of hanging. The portal cannot select files
-and folders in one dialog; Solo's `directories` option chooses one kind for
-the whole dialog, so a mixed request cannot be expressed.
+Dialogs open through `NSOpenPanel`/`NSSavePanel` on macOS,
+xdg-desktop-portal's FileChooser on Linux, and native `IFileOpenDialog` /
+`IFileSaveDialog` (`#32770`) dialogs on Windows. A missing or unreachable portal
+rejects with the platform's message instead of hanging. The portal cannot select
+files and folders in one dialog; Solo's `directories` option chooses one kind
+for the whole dialog, so a mixed request cannot be expressed.
 
 Unsupported platforms, a renderer without the capability, and an uninitialized
 or stopped renderer reject explicitly. Paths are returned as Unicode strings;
@@ -61,9 +62,13 @@ pump synchronously waits for user input.
 
 Unit tests cover options, Unicode and space-containing paths, cancellation,
 errors, unavailable capabilities, and concurrency. GPU-backed tests exercise
-the real napi promise boundary. The packaged fixture opens an actual macOS
-panel and uses an external heartbeat plus automation query to prove JavaScript
-and the event pump remain responsive while it is open.
+the real napi promise boundary. On Windows, the `examples/tasks` automation
+suite opens and cancels native file-open, directory-open, multiple-selection
+(with custom `prompt`), and save dialogs and asserts concurrent-dialog
+rejection; confirming actual file/folder selection stays a manual check. The
+packaged fixture opens an actual macOS panel and uses an external heartbeat plus
+automation query to prove JavaScript and the event pump remain responsive while
+it is open.
 
 For manual verification:
 
