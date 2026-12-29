@@ -815,6 +815,267 @@ process.exit(0)
     30_000,
   )
 
+  it.runIf(process.platform === "win32")(
+    "verifies minimize/restore, document markers, Solo-drawn window tabs, and screens on Windows",
+    () => {
+      const nativeIndex = fileURLToPath(new URL("../../packages/native/index.js", import.meta.url))
+      const workDir = mkdtempSync(join(tmpdir(), "solo-win-state-"))
+      const probePath = join(workDir, "probe.ts")
+      writeFileSync(
+        probePath,
+        `
+import { dlopen, FFIType, ptr } from "bun:ffi"
+import { SoloRenderer, getScreens } from ${JSON.stringify(nativeIndex)}
+
+const user32 = dlopen("user32.dll", {
+  FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  GetWindowTextW: { args: [FFIType.ptr, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+  IsIconic: { args: [FFIType.ptr], returns: FFIType.i32 },
+  IsWindowVisible: { args: [FFIType.ptr], returns: FFIType.i32 },
+})
+const wide = (text: string) => Buffer.from(text + "\\0", "utf16le")
+const find = (title: string) => Number(user32.symbols.FindWindowW(wide("Zed::Window"), wide(title)))
+const isIconic = (hwnd: number) => user32.symbols.IsIconic(hwnd) !== 0
+const isVisible = (hwnd: number) => user32.symbols.IsWindowVisible(hwnd) !== 0
+const windowTitle = (hwnd: number): string => {
+  const buf = Buffer.alloc(512)
+  const len = Number(user32.symbols.GetWindowTextW(hwnd, ptr(buf), 256))
+  return buf.subarray(0, len * 2).toString("utf16le")
+}
+
+async function waitUntil(check: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (check()) return true
+    await new Promise((r) => setTimeout(r, 30))
+  }
+  return check()
+}
+
+const renderer = new SoloRenderer()
+const mainTitle = \`SoloWin201Main_\${process.pid}\`
+renderer.init({ title: mainTitle, width: 400, height: 300 })
+
+try {
+  // 1. Screens & the screen window option
+  const screens = getScreens()
+  const primary = screens.find((s: any) => s.primary)
+  const screensValid =
+    screens.length >= 1 &&
+    primary != null &&
+    typeof primary.id === "string" &&
+    primary.id.length > 0 &&
+    !primary.id.startsWith("x11-") &&
+    primary.bounds.width > 0 &&
+    primary.bounds.height > 0 &&
+    primary.visibleBounds.width > 0 &&
+    primary.visibleBounds.height > 0 &&
+    primary.visibleBounds.width <= primary.bounds.width &&
+    primary.visibleBounds.height <= primary.bounds.height
+
+  renderer.applyBatch(JSON.stringify([
+    ["createElement", 1, "div"],
+    ["createElement", 2, "div"],
+    ["createElement", 3, "div"],
+    ["createElement", 4, "div"],
+  ]))
+
+  let unknownScreenRejected = false
+  try {
+    renderer.openWindow(4, {
+      title: "BadScreen",
+      width: 240,
+      height: 180,
+      screen: "00000000-0000-0000-0000-000000000000",
+    })
+  } catch (err) {
+    unknownScreenRejected = String(err).includes("No connected screen")
+  }
+
+  // 2. Minimize/restore & document markers on a secondary window opened on primary.id
+  const docTitle = \`SoloWin201Doc_\${process.pid}\`
+  renderer.openWindow(1, {
+    title: docTitle,
+    width: 360,
+    height: 260,
+    screen: primary.id,
+  })
+  const docHwnd = find(docTitle)
+
+  // Minimize and restore
+  const iconicBefore = isIconic(docHwnd)
+  renderer.minimizeWindow(1)
+  const iconicAfterMinimize = await waitUntil(() => isIconic(docHwnd))
+  renderer.showWindow(1)
+  const restoredAfterShow = await waitUntil(() => !isIconic(docHwnd) && isVisible(docHwnd))
+
+  // Document markers: edited '*' title prefix + readbacks + path validation
+  const editedBefore = renderer.isWindowDocumentEdited(1)
+  const pathBefore = renderer.getWindowDocumentPath(1)
+  const titleBefore = windowTitle(docHwnd)
+
+  renderer.setWindowDocumentEdited(true, 1)
+  renderer.setWindowDocumentPath("C:\\\\solo-notes.txt", 1)
+  renderer.flush()
+  const editedAfterSet = renderer.isWindowDocumentEdited(1)
+  const pathAfterSet = renderer.getWindowDocumentPath(1)
+  await waitUntil(() => windowTitle(docHwnd) === \`*\${docTitle}\`)
+  const titleAfterEdited = windowTitle(docHwnd)
+
+  let relativePathRejected = false
+  try {
+    renderer.setWindowDocumentPath("relative.txt", 1)
+  } catch (err) {
+    relativePathRejected = String(err).includes("absolute")
+  }
+
+  renderer.setWindowDocumentEdited(false, 1)
+  renderer.setWindowDocumentPath(null, 1)
+  renderer.flush()
+  const editedAfterClear = renderer.isWindowDocumentEdited(1)
+  const pathAfterClear = renderer.getWindowDocumentPath(1)
+  await waitUntil(() => windowTitle(docHwnd) === docTitle)
+  const titleAfterClear = windowTitle(docHwnd)
+
+  renderer.closeWindow(1)
+
+  // 3. Window tabs: two windows with the same tabbingIdentifier join one native HWND
+  //    and Solo paints the tab strip (renderer/tabs.rs).
+  let mainTabbingRejected = false
+  try {
+    renderer.setWindowTabbingIdentifier("main-group")
+  } catch (err) {
+    mainTabbingRejected = String(err).includes("main window cannot host window tabs")
+  }
+
+  const tabOneTitle = \`SoloTabOne_\${process.pid}\`
+  const tabTwoTitle = \`SoloTabTwo_\${process.pid}\`
+  renderer.openWindow(2, {
+    title: tabOneTitle,
+    width: 420,
+    height: 280,
+    tabbingIdentifier: "docs-group",
+  })
+  const tabHostHwnd = find(tabOneTitle)
+
+  renderer.openWindow(3, {
+    title: tabTwoTitle,
+    width: 420,
+    height: 280,
+    tabbingIdentifier: "docs-group",
+  })
+  renderer.flush()
+
+  const idTabOne = renderer.getWindowTabbingIdentifier(2)
+  const idTabTwo = renderer.getWindowTabbingIdentifier(3)
+  const joinedSameHwnd = await waitUntil(() => windowTitle(tabHostHwnd) === tabTwoTitle)
+  const noSeparateTabOneHwnd = find(tabOneTitle) === 0
+
+  // Mark the active tab edited and verify both the native title and painted tab strip.
+  renderer.setWindowDocumentEdited(true, 3)
+  renderer.flush()
+  const editedTabTitleMatches = await waitUntil(() => windowTitle(tabHostHwnd) === \`*\${tabTwoTitle}\`)
+
+  let painted: string[] = []
+  await waitUntil(() => {
+    renderer.flush()
+    painted = renderer.getPaintedText()
+    return painted.includes(tabOneTitle) && painted.includes(\`*\${tabTwoTitle}\`)
+  })
+  const tabStripPainted =
+    painted.includes(tabOneTitle) && painted.includes(\`*\${tabTwoTitle}\`)
+
+  // Focusing an inactive tab switches the active tab and window title.
+  renderer.showWindow(2)
+  renderer.flush()
+  const switchedToTabOne = await waitUntil(() => windowTitle(tabHostHwnd) === tabOneTitle)
+  renderer.showWindow(3)
+  renderer.flush()
+  const switchedBackToTabTwo = await waitUntil(() => windowTitle(tabHostHwnd) === \`*\${tabTwoTitle}\`)
+
+  // Closing tab 3 leaves tab 2 alive in the same host HWND.
+  renderer.closeWindow(3)
+  renderer.flush()
+  const revertedToTabOne = await waitUntil(() => windowTitle(tabHostHwnd) === tabOneTitle)
+  renderer.closeWindow(2)
+
+  console.log(JSON.stringify({
+    screensValid,
+    unknownScreenRejected,
+    docFound: docHwnd !== 0,
+    iconicBefore,
+    iconicAfterMinimize,
+    restoredAfterShow,
+    editedBefore,
+    pathBefore,
+    titleBeforeMatches: titleBefore === docTitle,
+    editedAfterSet,
+    pathAfterSet,
+    titleAfterEditedMatches: titleAfterEdited === \`*\${docTitle}\`,
+    relativePathRejected,
+    editedAfterClear,
+    pathAfterClear,
+    titleAfterClearMatches: titleAfterClear === docTitle,
+    mainTabbingRejected,
+    tabHostFound: tabHostHwnd !== 0,
+    idTabOne,
+    idTabTwo,
+    joinedSameHwnd,
+    noSeparateTabOneHwnd,
+    editedTabTitleMatches,
+    tabStripPainted,
+    switchedToTabOne,
+    switchedBackToTabTwo,
+    revertedToTabOne,
+  }))
+} finally {
+  renderer.quitApplication()
+  process.exit(0)
+}
+`,
+      )
+      try {
+        const res = spawnSync("bun", [probePath], { encoding: "utf8", timeout: 25_000 })
+        if (res.status !== 0) {
+          throw new Error(`Windows window-state probe failed (${res.status}): ${res.stderr}`)
+        }
+        const line = res.stdout.trim().split(/\r?\n/).at(-1) ?? ""
+        expect(JSON.parse(line)).toEqual({
+          screensValid: true,
+          unknownScreenRejected: true,
+          docFound: true,
+          iconicBefore: false,
+          iconicAfterMinimize: true,
+          restoredAfterShow: true,
+          editedBefore: false,
+          pathBefore: null,
+          titleBeforeMatches: true,
+          editedAfterSet: true,
+          pathAfterSet: "C:\\solo-notes.txt",
+          titleAfterEditedMatches: true,
+          relativePathRejected: true,
+          editedAfterClear: false,
+          pathAfterClear: null,
+          titleAfterClearMatches: true,
+          mainTabbingRejected: true,
+          tabHostFound: true,
+          idTabOne: "docs-group",
+          idTabTwo: "docs-group",
+          joinedSameHwnd: true,
+          noSeparateTabOneHwnd: true,
+          editedTabTitleMatches: true,
+          tabStripPainted: true,
+          switchedToTabOne: true,
+          switchedBackToTabTwo: true,
+          revertedToTabOne: true,
+        })
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   /** Poll `getAllText` until some entry contains `needle`. */
   async function waitForText(app: App, needle: string): Promise<string[]> {
     const deadline = Date.now() + 10_000

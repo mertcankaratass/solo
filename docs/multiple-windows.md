@@ -257,13 +257,13 @@ second.setTabbingIdentifier(undefined) // clear it
   `tabbingIdentifier` sets it the same way. Mixing tabbed and untabbed
   windows therefore follows whichever call came last.
 - `toggleTabOverview()` shows or hides the overview of the tabs the window
-  belongs to. Linux draws the tabs in the window itself and has no overview:
-  it throws.
+  belongs to. Linux and Windows draw the tabs in the window itself and have no
+  overview: it throws.
 - Events for tabs (moved to a new window, all windows merged) are not
   exposed.
 
-On Linux nothing groups windows natively, so Solo draws the tabs. Windows
-opened with the same identifier join the first one as tabs of its native
+On Linux and Windows nothing groups windows natively, so Solo draws the tabs.
+Windows opened with the same identifier join the first one as tabs of its native
 window, "always" with no setting to consult:
 
 ```tsx
@@ -275,9 +275,9 @@ openWindow(() => <Settings />, { title: "Settings" }) // its own window
 - The first window with an identifier keeps its native window; later ones
   become tabs in it and are selected on open. A window without an identifier
   gets a native window of its own. The main window (the one `render()`
-  creates) takes no part in tabs on Linux: it neither hosts nor joins them,
-  and `setTabbingIdentifier` throws for it rather than doing nothing. Set the
-  identifier on windows from `openWindow()`.
+  creates) takes no part in tabs on Linux and Windows: it neither hosts nor
+  joins them, and `setTabbingIdentifier` throws for it rather than doing
+  nothing. Set the identifier on windows from `openWindow()`.
 - The strip shows each tab's title (with the document marker, see
   [Document windows](#document-windows)) and a close button. Selecting a tab
   paints its tree; the window title follows the selected tab.
@@ -514,7 +514,7 @@ as it does on macOS, with these differences:
 
 ## Limits
 
-- Secondary window opening, cross-window state, resizing, maximize, fullscreen, and guarded close requests are tested on macOS, Windows, and Linux (headless Xvfb CI verifies resizing and close; window managers handle maximize and fullscreen).
+- Secondary window opening, cross-window state, resizing, maximize, fullscreen, minimize, document markers, window tabs, screens, and guarded close requests are tested on macOS, Windows, and Linux (headless Xvfb CI verifies resizing and close; window managers handle maximize and fullscreen).
 - File dialogs, the debug overlay, screenshots and clock control in the
   automation protocol use the main window.
 

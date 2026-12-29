@@ -37,7 +37,7 @@ use crate::theme::Theme;
 
 mod batch;
 mod build;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(ui_thread)]
 mod tabs;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod decorations;
@@ -138,10 +138,11 @@ mod application_lifecycle_tests {
 
     #[test]
     fn document_paths_must_be_absolute() {
+        let abs = std::env::temp_dir().join("notes.txt");
         assert_eq!(document_path(None).unwrap(), None);
         assert_eq!(
-            document_path(Some("/Users/me/notes.txt".into())).unwrap(),
-            Some(std::path::PathBuf::from("/Users/me/notes.txt"))
+            document_path(Some(abs.to_string_lossy().into_owned())).unwrap(),
+            Some(abs)
         );
         let error = document_path(Some("notes.txt".into())).unwrap_err();
         assert!(error.reason.contains("absolute"), "{}", error.reason);
@@ -2945,6 +2946,14 @@ impl SoloRenderer {
             self.send_ui_command(UiCommand::App(Box::new(move |cx| {
                 let open = UI_WINDOWS.with(|windows| windows.borrow().handle(target).ok());
                 if let Some(window) = open {
+                    if let WindowTarget::Root(root) = target {
+                        let _ = window.update(cx, |view, window, cx| {
+                            if view.tab().root != Some(root) {
+                                view.activate_tab(root);
+                                refresh_view(window, cx);
+                            }
+                        });
+                    }
                     match activate_ui_window(window, cx, Some(response.clone())) {
                         Ok(()) => {
                             cx.activate(true);
@@ -3495,7 +3504,7 @@ impl SoloRenderer {
             // in the tab strip; saying so beats a silent no-op.
             if matches!(target, WindowTarget::Main) && identifier.is_some() {
                 return Err(Error::from_reason(
-                    "The main window cannot host window tabs on Linux; set the identifier on a window opened with openWindow()",
+                    "The main window cannot host window tabs on Linux or Windows; set the identifier on a window opened with openWindow()",
                 ));
             }
             return self.query_app("setting the window tabbing identifier", move |_cx| {
