@@ -1902,7 +1902,12 @@ const renderer = new SoloRenderer((err, event) => {
   if (err || !event) return
   events.push(event)
 })
-renderer.init({ title: \`Solo Dock Probe \${process.pid}\`, width: 320, height: 220 })
+renderer.init({
+  title: \`Solo Dock Probe \${process.pid}\`,
+  appId: \`dev.solo.dock-probe.\${process.pid}\`,
+  width: 320,
+  height: 220,
+})
 
 const waitUntil = async (fn, ms = 5000) => {
   const deadline = Date.now() + ms

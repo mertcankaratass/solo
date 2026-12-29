@@ -258,7 +258,7 @@ mod linux {
 
     /// The JS entry this process runs, when Bun or Node owns the executable.
     /// The same detection as `exec_command` uses.
-    pub(super) fn js_entry() -> Option<PathBuf> {
+    fn js_entry() -> Option<PathBuf> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         let path = Path::new(script_argument(&arguments)?);
         Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))

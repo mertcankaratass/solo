@@ -60,7 +60,12 @@ removes the items. One Dock menu configuration can be active at a time. A
 
 On Windows, choosing a Jump List task relaunches the executable with
 `--solo-dock-action <token>`, which the single-instance named pipe forwards to
-the running app so the item's `run` callback executes there.
+the running app so the item's `run` callback executes there. The Jump List
+persists in Windows Shell after the app quits: choosing an item while the app
+is closed starts the app normally, and the item's `run` callback does not fire.
+Set a unique `appId` in `render()` options on Windows so your app has its own
+Jump List instead of sharing the default `dev.solo.app` identity with other
+Solo apps.
 
 ## Recent documents
 

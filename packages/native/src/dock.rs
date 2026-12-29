@@ -221,7 +221,7 @@ pub(crate) mod windows_jump_list {
         }
     }
 
-    pub(crate) fn apply_jump_list(entries: &[JumpListEntry]) -> Result<()> {
+    pub(crate) fn apply_jump_list(entries: &[JumpListEntry], app_id: &str) -> Result<()> {
         use windows::core::{GUID, HSTRING, Interface};
         use windows::Win32::Foundation::PROPERTYKEY;
         use windows::Win32::System::Com::{
@@ -251,12 +251,21 @@ pub(crate) mod windows_jump_list {
         }
         .map_err(|error| Error::from_reason(format!("Cannot create Jump List: {error}")))?;
 
+        // Solo always assigns an explicit AppUserModelID via `cx.set_app_identity`
+        // (`appId` option, or `dev.solo.app` by default). Windows requires the
+        // same AppID on `ICustomDestinationList` so the Jump List binds to the
+        // app's taskbar button.
+        let app_id_wide = HSTRING::from(app_id);
+
         if entries.is_empty() {
             // `DeleteList` can fail if no Jump List was ever committed for this
-            // executable; clearing an already-absent list is a no-op.
-            let _ = unsafe { list.DeleteList(None) };
+            // AppID; clearing an already-absent list is a no-op.
+            let _ = unsafe { list.DeleteList(&app_id_wide) };
             return Ok(());
         }
+
+        unsafe { list.SetAppID(&app_id_wide) }
+            .map_err(|error| Error::from_reason(format!("Cannot set Jump List AppID: {error}")))?;
 
         let exe = std::env::current_exe().map_err(|error| {
             Error::from_reason(format!("Cannot determine current executable: {error}"))
@@ -327,7 +336,8 @@ pub(crate) mod windows_jump_list {
 
     pub(crate) fn replace_dock_menu(items: Vec<MenuBarItem>) -> Result<()> {
         let (entries, enabled) = build_jump_list_entries(items);
-        apply_jump_list(&entries)?;
+        let app_id = crate::renderer::current_app_id();
+        apply_jump_list(&entries, &app_id)?;
         *ENABLED_TOKENS.lock().unwrap() = Some(enabled);
         Ok(())
     }
@@ -795,13 +805,14 @@ mod windows_tests {
 
     #[test]
     fn commits_and_clears_a_real_windows_jump_list() {
+        let app_id = format!("dev.solo.jump-list-test.{}", std::process::id());
         let entries = vec![
             JumpListEntry::Task {
                 token: "1".into(),
                 label: "Solo Jump List Test".into(),
             },
         ];
-        apply_jump_list(&entries).unwrap();
-        apply_jump_list(&[]).unwrap();
+        apply_jump_list(&entries, &app_id).unwrap();
+        apply_jump_list(&[], &app_id).unwrap();
     }
 }
