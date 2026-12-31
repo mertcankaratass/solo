@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from omniship import Pipeline, Platform
@@ -132,9 +133,15 @@ def download_verified(ctx, url, expected_sha256, destination):
         )
 
 
-def setup_windows_lavapipe(ctx):
+@contextmanager
+def windows_lavapipe(ctx):
     """Download and verify VulkanRT (`vulkan-1.dll`) and Mesa lavapipe for
-    Windows CI, returning the env overrides for running `@solo/solid` tests."""
+    Windows CI, yielding the env overrides for running `@solo/solid` tests.
+
+    The Khronos Vulkan loader ignores `VK_DRIVER_FILES` when running elevated
+    (which GitHub's Windows runners do), so in CI we register `lvp_icd.x86_64.json`
+    under `HKLM\\SOFTWARE\\Khronos\\Vulkan\\Drivers` and remove it on exit.
+    """
     root = Path(tempfile.mkdtemp(prefix="solo-win-lavapipe-"))
     runtime_dir = root / "x64"
     runtime_dir.mkdir()
@@ -158,10 +165,37 @@ def setup_windows_lavapipe(ctx):
         ctx.fail(f"lavapipe extraction incomplete in {runtime_dir}")
 
     current_path = ctx.env.get("PATH", "")
-    return {
+    env = {
         "PATH": f"{runtime_dir}{os.pathsep}{current_path}" if current_path else str(runtime_dir),
-        "VK_DRIVER_FILES": str(icd),
     }
+
+    in_ci = bool(ctx.env.get("CI") or ctx.env.get("GITHUB_ACTIONS"))
+    drivers_key = r"SOFTWARE\Khronos\Vulkan\Drivers"
+    registered = False
+    if in_ci:
+        import winreg
+
+        with winreg.CreateKeyEx(
+            winreg.HKEY_LOCAL_MACHINE, drivers_key, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            winreg.SetValueEx(key, str(icd), 0, winreg.REG_DWORD, 0)
+        registered = True
+    else:
+        env["VK_DRIVER_FILES"] = str(icd)
+
+    try:
+        yield env
+    finally:
+        if registered:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, drivers_key, 0, winreg.KEY_SET_VALUE
+            ) as key:
+                try:
+                    winreg.DeleteValue(key, str(icd))
+                except FileNotFoundError:
+                    pass
 
 
 # Require a built binding directly. napi's loader hides a failed load in a
@@ -316,8 +350,8 @@ def check(stage):
         # test-support binding and a Vulkan loader + software driver.
         run(ctx, "bun", "run", "build:debug", cwd=NATIVE)
         restore_generated_bindings(ctx)
-        lavapipe_env = setup_windows_lavapipe(ctx)
-        run(ctx, "bun", "run", "test", cwd="packages/solid", env=lavapipe_env)
+        with windows_lavapipe(ctx) as lavapipe_env:
+            run(ctx, "bun", "run", "test", cwd="packages/solid", env=lavapipe_env)
 
     @stage.task(
         requires=[BUN],
